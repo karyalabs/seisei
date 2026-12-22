@@ -112,6 +112,7 @@ final class Tool<I, O> {
     name: name,
     description: description,
     parameters: _parameters,
+    input: input,
   );
 
   /// Validates and decodes [call]'s arguments, runs the handler and returns
@@ -165,6 +166,7 @@ final class ToolDefinition {
     required this.name,
     required this.description,
     this.parameters = const {},
+    this.input,
   });
 
   /// Stable tool name.
@@ -175,6 +177,11 @@ final class ToolDefinition {
 
   /// JSON-compatible parameter schema.
   final Map<String, Object?> parameters;
+
+  /// The typed argument schema that [parameters] was made from, when the
+  /// tool has one (a typed `Tool`). Providers that build their own schema
+  /// from it, such as `EmulatedTools`, prefer it to [parameters].
+  final ObjectSchema? input;
 }
 
 /// A tool call requested by a model.

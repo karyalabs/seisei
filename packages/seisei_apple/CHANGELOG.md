@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Runs with tools work through `provider.withEmulatedTools()` from
+  `seisei`; the tool step schema encodes for Foundation Models.
 - **Breaking:** `FoundationModelsSchemaEncoder` encodes kiso
   `ObjectSchema`s: `anyOf` and `nullable()` unions, tagged unions (the tag
   comes first in `required` and `x-order`) and lists of any shape.
