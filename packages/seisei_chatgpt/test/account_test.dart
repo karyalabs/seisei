@@ -311,8 +311,8 @@ void main() {
     addTearDown(provider.close);
 
     for (final (error, code) in [
-      ((429, 'slow_down'), SeiseiErrorCode.providerUnavailable),
-      ((503, 'server_error'), SeiseiErrorCode.providerUnavailable),
+      ((429, 'slow_down'), SeiseiErrorCode.network),
+      ((503, 'server_error'), SeiseiErrorCode.network),
       ((401, 'invalid_client'), SeiseiErrorCode.invalidRequest),
     ]) {
       openAi.refreshError = error;

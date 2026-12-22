@@ -334,9 +334,9 @@ final canRetry = error.isRetryable;
 servers, Azure deployment URLs included, still get `max_tokens`. A reasoning
 model behind such a URL needs `outputLimitField: 'max_completion_tokens'`.
 
-For ChatGPT accounts, `ChatGptAuthErrorCode` has a new value, `unavailable`,
-and `models()` reports a request that keeps failing with 401 as `rejected`
-instead of `signedOut`. The plan does not accept a temperature or an output
+For ChatGPT accounts, `ChatGptAuthErrorCode.network` also covers OpenAI being
+busy or failing, and `models()` reports a request that keeps failing with 401
+as `rejected` instead of `signedOut`. The plan does not accept a temperature or an output
 limit, so the provider leaves both out.
 
 ### Privacy in conversations

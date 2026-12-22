@@ -32,12 +32,9 @@ enum ChatGptAuthErrorCode {
   /// OpenAI's answer was not what the protocol expects.
   invalidResponse,
 
-  /// OpenAI could not be reached.
+  /// OpenAI could not be reached, or answered that it is busy or failing.
+  /// The sign-in is still good: try again later.
   network,
-
-  /// OpenAI answered that it is busy or failing. The sign-in is still good:
-  /// try again later.
-  unavailable,
 }
 
 /// Signing in with ChatGPT failed.
@@ -433,7 +430,6 @@ final class ChatGptAccount {
           throw SeiseiException(
             switch (error.code) {
               ChatGptAuthErrorCode.network => SeiseiErrorCode.network,
-              ChatGptAuthErrorCode.unavailable ||
               ChatGptAuthErrorCode.invalidResponse =>
                 SeiseiErrorCode.providerUnavailable,
               ChatGptAuthErrorCode.rejected => SeiseiErrorCode.invalidRequest,
@@ -540,7 +536,7 @@ final class ChatGptAccount {
   }
 
   static ChatGptAuthErrorCode _statusCode(int status) => switch (status) {
-    408 || 429 || >= 500 => ChatGptAuthErrorCode.unavailable,
+    408 || 429 || >= 500 => ChatGptAuthErrorCode.network,
     >= 400 => ChatGptAuthErrorCode.rejected,
     _ => ChatGptAuthErrorCode.invalidResponse,
   };

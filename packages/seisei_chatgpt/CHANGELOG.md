@@ -1,9 +1,9 @@
 ## Unreleased
 
 - A failed token refresh signs the person out only when OpenAI says the
-  refresh token is no longer good, not for a rate limit or an outage. New
-  `ChatGptAuthErrorCode.unavailable` covers those, and `models()` refreshes
-  the token once on a 401.
+  refresh token is no longer good, not for a rate limit or an outage;
+  `ChatGptAuthErrorCode.network` covers those now. `models()` refreshes the
+  token once on a 401.
 - Requests made offline fail with `network`, not `unauthorized`.
 - `provider()` takes `retry`, and no longer sends `temperature`,
   `max_output_tokens` or `system` messages, which plans reject.
