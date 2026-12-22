@@ -1,3 +1,4 @@
+import 'package:kiso/kiso.dart';
 import 'package:meta/meta.dart';
 import 'package:seisei/src/capability.dart';
 import 'package:seisei/src/tool.dart';
@@ -46,6 +47,69 @@ final class GenerationMessage {
       text = null,
       toolCalls = const [];
 
+  /// Decodes a message written by [toJson].
+  ///
+  /// Decoding is strict: an unknown `role`, a missing or mistyped field, or
+  /// a field the role does not take throws a [DecodeException] with a JSON
+  /// Pointer into [json].
+  factory GenerationMessage.fromJson(Map<String, Object?> json) {
+    final role = json['role'];
+    switch (role) {
+      case 'system' || 'user':
+        _textSchema.check(json);
+        final text = json['text']! as String;
+        return role == 'system'
+            ? GenerationMessage.system(text)
+            : GenerationMessage.user(text);
+      case 'assistant':
+        _assistantSchema.check(json);
+        final calls = (json['toolCalls'] as List<Object?>?) ?? const [];
+        return GenerationMessage.assistant(
+          text: json['text'] as String?,
+          toolCalls: [
+            for (var i = 0; i < calls.length; i++)
+              _under(
+                '/toolCalls/$i',
+                () => ToolCall.fromJson((calls[i]! as Map).cast()),
+              ),
+          ],
+        );
+      case 'tool':
+        _toolSchema.check(json);
+        return GenerationMessage.toolResult(
+          _under(
+            '/result',
+            () => ToolResult.fromJson((json['result']! as Map).cast()),
+          ),
+        );
+      default:
+        throw DecodeException(
+          'Unknown message role "$role".',
+          path: '/role',
+          source: json,
+        );
+    }
+  }
+
+  static const _textSchema = ObjectSchema(
+    required: {'role': StringSchema(), 'text': StringSchema()},
+  );
+
+  static const _assistantSchema = ObjectSchema(
+    required: {'role': StringSchema()},
+    optional: {
+      'text': StringSchema(),
+      'toolCalls': ListSchema(ObjectSchema(allowUnknown: true)),
+    },
+  );
+
+  static const _toolSchema = ObjectSchema(
+    required: {
+      'role': StringSchema(),
+      'result': ObjectSchema(allowUnknown: true),
+    },
+  );
+
   /// Who wrote this message.
   final GenerationRole role;
 
@@ -58,6 +122,17 @@ final class GenerationMessage {
 
   /// The tool result carried by a [GenerationRole.tool] message.
   final ToolResult? toolResult;
+
+  /// This message as JSON: a `role` (`system`, `user`, `assistant` or
+  /// `tool`) and the fields that role uses (`text`, `toolCalls`, `result`).
+  /// Absent fields are left out.
+  Map<String, Object?> toJson() => {
+    'role': role.name,
+    'text': ?text,
+    if (toolCalls.isNotEmpty)
+      'toolCalls': [for (final call in toolCalls) call.toJson()],
+    if (toolResult case final result?) 'result': result.toJson(),
+  };
 
   @override
   bool operator ==(Object other) {
@@ -127,6 +202,15 @@ final class GenerationOptions {
     Object.hashAll(stopSequences),
     seed,
   );
+}
+
+/// Runs [decode], putting [path] in front of any [DecodeException] path.
+T _under<T>(String path, T Function() decode) {
+  try {
+    return decode();
+  } on DecodeException catch (error) {
+    throw error.under(path);
+  }
 }
 
 bool _listEquals<T>(List<T> a, List<T> b) {

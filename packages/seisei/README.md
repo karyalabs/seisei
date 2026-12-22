@@ -136,6 +136,38 @@ model as error results, so it can recover. `run.log` is the whole run as a
 log or event that is malformed throws kiso's `DecodeException` with a JSON
 Pointer to the bad value.
 
+## Conversations
+
+A `Conversation` keeps a chat's history and starts a run for each turn with
+the whole history plus the new message. When a run finishes, its turn lands
+in `history` exactly as the model saw it: the user message, any assistant
+messages that called tools, their results, and the answer. A turn that fails
+or is cancelled leaves `history` alone and waits in `failed` for `retry()`.
+
+```dart
+final chat = Conversation(
+  client,
+  instructions: 'Answer in one sentence.',
+  tools: [weather],
+  maxMessages: 40, // oldest whole turns are left out of each request
+);
+chat.changes.listen((_) => rebuild(chat.history, chat.pending));
+
+final run = chat.send('What is the weather in Pune?');
+await for (final event in run.events) {
+  if (event case TextDelta(:final text)) stdout.write(text);
+}
+await run.result;
+
+// chat.retry() asks the last turn again; chat.undo() drops it.
+await save(chat.toJson()); // a `seisei.conversation` envelope
+final restored = Conversation.fromJson(await load(), client);
+```
+
+`ask<T>` asks for a structured answer, and `sendRequest` sends any
+`GenerationRequest` as the next turn. See
+[docs/specs/conversation.md](../../docs/specs/conversation.md).
+
 ## Routing
 
 `SeiseiRouter` is a `SeiseiProvider`, so it can be passed to `SeiseiClient`.

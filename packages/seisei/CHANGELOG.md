@@ -1,5 +1,13 @@
 ## Unreleased
 
+- New `Conversation`: chat history with a `Run` per turn (`send`, typed
+  `ask`, `sendRequest`), tool turns recorded exactly as the model saw them,
+  `retry`, `undo`, `clear`, a `changes` stream, a `maxMessages` context
+  limit that never splits a tool call from its result, and saving as a
+  `seisei.conversation` version 1 envelope (`toJson`,
+  `Conversation.fromJson`).
+- New `GenerationMessage.toJson` and strict `GenerationMessage.fromJson`
+  (kiso `DecodeException` with a JSON Pointer path).
 - A `null` on an optional field that is not nullable now reads as absent, in
   structured output and in tool arguments, because models often write
   `null` for a field they leave out. New `ObjectSchema.dropAbsentNulls`.
