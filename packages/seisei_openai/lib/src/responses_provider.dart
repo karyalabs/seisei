@@ -129,6 +129,13 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
 
   final ModelHttpClient _http;
 
+  /// Output items of recent replies that reasoned before calling tools,
+  /// keyed by the first tool call id. Sending them back lets the model go on
+  /// from its reasoning, which [GenerationMessage] does not carry. OpenAI
+  /// ignores reasoning that no longer fits the conversation or the model.
+  final _replayed = <String, List<JsonMap>>{};
+  static const _replayLimit = 256;
+
   /// The URL requests are sent to.
   Uri get responsesUrl {
     final path = baseUrl.path.endsWith('/')
@@ -239,7 +246,7 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
             inputTokens: (reply.usage['input_tokens'] as num?)?.toInt(),
             outputTokens: (reply.usage['output_tokens'] as num?)?.toInt(),
           );
-    return request.buildResponse(
+    final response = request.buildResponse(
       text: reply.text,
       toolCalls: reply.toolCalls,
       providerId: id,
@@ -248,6 +255,17 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
       rawValue: reply,
       metadata: {statusMetadataKey: reply.status},
     );
+    final reasoned = reply.output.any(
+      (item) =>
+          item['type'] == 'reasoning' && item['encrypted_content'] is String,
+    );
+    if (reply.toolCalls.isNotEmpty && reasoned) {
+      _replayed[reply.toolCalls.first.id] = reply.output;
+      if (_replayed.length > _replayLimit) {
+        _replayed.remove(_replayed.keys.first);
+      }
+    }
+    return response;
   }
 
   /// The JSON body sent for [request].
@@ -315,6 +333,9 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
       GenerationRole.user => [
         {'role': 'user', 'content': message.text},
       ],
+      GenerationRole.assistant
+          when _replayed.containsKey(message.toolCalls.firstOrNull?.id) =>
+        _replayed[message.toolCalls.first.id]!,
       GenerationRole.assistant => [
         if (message.text case final String text when text.isNotEmpty)
           {'role': 'assistant', 'content': text},
@@ -344,6 +365,7 @@ final class OpenAiResponse {
     required this.status,
     this.text,
     this.toolCalls = const [],
+    this.output = const [],
     this.incompleteReason,
     this.usage = const {},
   });
@@ -357,6 +379,9 @@ final class OpenAiResponse {
   /// The functions the model called.
   final List<ToolCall> toolCalls;
 
+  /// The finished output items as sent, reasoning included, in order.
+  final List<JsonMap> output;
+
   /// Why the response is incomplete, such as `max_output_tokens`.
   final String? incompleteReason;
 
@@ -369,6 +394,7 @@ final class _ResponseBuilder {
   final _text = StringBuffer();
   final _refusal = StringBuffer();
   final _calls = <String, _CallBuilder>{};
+  final _output = <JsonMap>[];
   String? _status;
   String? _incompleteReason;
   JsonMap _usage = const {};
@@ -386,9 +412,11 @@ final class _ResponseBuilder {
       case 'response.refusal.delta':
         _refusal.write(event['delta'] as String? ?? '');
       case 'response.output_item.added' || 'response.output_item.done':
-        if (event['item'] case final JsonMap item
-            when item['type'] == 'function_call') {
-          _call(item['id'] ?? item['call_id']).update(item);
+        if (event['item'] case final JsonMap item) {
+          if (event['type'] == 'response.output_item.done') _output.add(item);
+          if (item['type'] == 'function_call') {
+            _call(item['id'] ?? item['call_id']).update(item);
+          }
         }
       case 'response.function_call_arguments.delta':
         _call(event['item_id']).arguments.write(event['delta'] ?? '');
@@ -447,6 +475,7 @@ final class _ResponseBuilder {
                 : null,
           ),
       ],
+      output: _output,
       incompleteReason: _incompleteReason,
       usage: _usage,
     );

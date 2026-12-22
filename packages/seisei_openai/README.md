@@ -181,8 +181,10 @@ servers. For a reasoning model behind an Azure deployment URL, pass
 
 `OpenAiResponsesProvider(usesChatGptPlan: true)` leaves out `temperature` and
 `maxOutputTokens`, which OpenAI rejects on requests billed to a ChatGPT plan.
-In tool loops the Responses provider sends calls and results back, but not the
-model's reasoning items.
+In tool loops the Responses provider sends the model's encrypted reasoning back
+with its calls, so it can go on from there. The reasoning is kept in memory
+only: reuse one provider for a conversation, as a new one sends the calls and
+results without it.
 
 In strict mode every field is listed as required and optional fields accept
 `null`. A `null` for a field that is optional and not nullable is dropped

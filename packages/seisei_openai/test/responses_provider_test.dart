@@ -106,6 +106,19 @@ void main() {
   });
 
   test('should return tool calls and send their results back', () async {
+    const reasoning = {
+      'type': 'reasoning',
+      'id': 'rs_1',
+      'summary': <Object?>[],
+      'encrypted_content': 'opaque',
+    };
+    const call = {
+      'type': 'function_call',
+      'id': 'fc_1',
+      'call_id': 'call_1',
+      'name': 'lookup',
+      'arguments': '{"q":"x"}',
+    };
     const tool = ToolDefinition(
       name: 'lookup',
       description: 'Looks things up.',
@@ -120,6 +133,7 @@ void main() {
     server
       ..enqueue(
         SseReply([
+          const {'type': 'response.output_item.done', 'item': reasoning},
           const {
             'type': 'response.output_item.added',
             'item': {
@@ -134,6 +148,7 @@ void main() {
             'item_id': 'fc_1',
             'delta': '{"q":"x"}',
           },
+          const {'type': 'response.output_item.done', 'item': call},
           _completed(),
         ]),
       )
@@ -152,11 +167,11 @@ void main() {
     );
     expect(answer.value, 'done');
     final input = server.requests.last.body['input']! as List<Object?>;
-    expect(input.last, {
-      'type': 'function_call_output',
-      'call_id': 'call_1',
-      'output': 'found',
-    });
+    expect(input.skip(1), [
+      reasoning,
+      call,
+      {'type': 'function_call_output', 'call_id': 'call_1', 'output': 'found'},
+    ]);
   });
 
   test('should fail when the stream ends before completing', () async {

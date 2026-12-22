@@ -87,6 +87,8 @@ const publishedPackagePaths = [
   'seisei_generator',
   'seisei_apple',
   'seisei_apple_flutter',
+  'seisei_android',
+  'seisei_android_flutter',
   'seisei_intents',
   'seisei_intents_flutter',
   'seisei_http',

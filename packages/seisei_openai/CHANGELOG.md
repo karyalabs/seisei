@@ -1,5 +1,7 @@
 ## Unreleased
 
+- `OpenAiResponsesProvider` sends a reasoning model's encrypted reasoning back
+  with its tool calls, as OpenAI recommends.
 - **Breaking:** the deprecated `responseSchemaMetadataKey`,
   `systemPromptMetadataKey`, `toolCallsMetadataKey` and `requestMetadata(...)`
   are gone. Use `GenerationRequest.schema`, `instructions` and
