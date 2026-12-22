@@ -129,27 +129,35 @@ void main() {
     expect(request.maximumResponseTokens, 64);
   });
 
-  test('should reject multi-turn requests it cannot serve', () async {
+  test('should reject multi-turn and image requests it cannot serve', () async {
     final backend = _FakeAppleBackend(
       availabilityResult: const AppleFoundationModelsAvailability(
         systemAvailable: true,
       ),
     );
     final provider = AppleFoundationModelsProvider(backend: backend);
-
-    await expectLater(
-      provider.generate(
-        GenerationRequest<String>.conversation(
-          messages: const [
-            GenerationMessage.user('Hi'),
-            GenerationMessage.assistant(text: 'Hello'),
-            GenerationMessage.user('Again'),
-          ],
-          decode: (rawValue) => rawValue! as String,
-        ),
+    final requests = [
+      GenerationRequest<String>.conversation(
+        messages: const [
+          GenerationMessage.user('Hi'),
+          GenerationMessage.assistant(text: 'Hello'),
+          GenerationMessage.user('Again'),
+        ],
+        decode: (rawValue) => rawValue! as String,
       ),
-      throwsA(isA<UnsupportedCapabilityException>()),
-    );
+      GenerationRequest<String>(
+        prompt: 'What is this?',
+        images: [GenerationImage.url(Uri.parse('https://a.test/cat.png'))],
+        decode: (rawValue) => rawValue! as String,
+      ),
+    ];
+
+    for (final request in requests) {
+      await expectLater(
+        provider.generate(request),
+        throwsA(isA<UnsupportedCapabilityException>()),
+      );
+    }
     expect(backend.requests, isEmpty);
   });
 

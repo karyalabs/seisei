@@ -1,6 +1,8 @@
 @TestOn('vm')
 library;
 
+import 'dart:typed_data';
+
 import 'package:seisei/seisei.dart';
 import 'package:seisei_openai/seisei_openai.dart';
 import 'package:seisei_test/seisei_test.dart';
@@ -74,6 +76,33 @@ void main() {
       (request.body['text']! as Map)['format'],
       containsPair('type', 'json_schema'),
     );
+  });
+
+  test('should send images as input_image parts', () async {
+    server.enqueue(SseReply([_text('a cat'), _completed()]));
+    final png = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10]);
+
+    await provider.generate(
+      GenerationRequest<String>(
+        prompt: 'What is this?',
+        images: [GenerationImage.bytes(png)],
+        decode: (raw) => raw! as String,
+        privacyPolicy: PrivacyPolicy.cloudAllowed,
+      ),
+    );
+
+    expect(server.requests.single.body['input'], [
+      {
+        'role': 'user',
+        'content': [
+          {
+            'type': 'input_image',
+            'image_url': 'data:image/png;base64,iVBORw0KGgo=',
+          },
+          {'type': 'input_text', 'text': 'What is this?'},
+        ],
+      },
+    ]);
   });
 
   test('should return tool calls and send their results back', () async {

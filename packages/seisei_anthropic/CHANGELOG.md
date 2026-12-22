@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Image input: images on user messages are sent as `image` blocks (a
+  `base64` or `url` source) before the text, and the provider reports
+  `ModelCapability.imageInput`.
+
 - **Breaking:** structured output schemas are kiso `ObjectSchema`s. Invalid
   replies, tool input and decoder failures throw `SeiseiException` with
   `decodeFailed`, and streamed chunks carry `outputOps` instead of

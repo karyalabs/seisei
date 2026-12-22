@@ -1,5 +1,14 @@
 ## Unreleased
 
+- Image input. `GenerationImage.bytes(...)` (PNG, JPEG, WebP or GIF; the
+  type is read from the bytes and a mismatched `mimeType` is rejected) and
+  `GenerationImage.url(...)` (`https`, or a `data:` URL) attach to
+  `GenerationMessage.user(text, images: [...])`, or to a single-turn
+  request with `GenerationRequest(images: [...])` and
+  `GenerationRequest.structured(images: [...])`. A request with images
+  requires `ModelCapability.imageInput`, so routers skip providers without
+  it. `copyWith(prompt: ...)` keeps the last user message's images.
+
 - A `null` on an optional field that is not nullable now reads as absent, in
   structured output and in tool arguments, because models often write
   `null` for a field they leave out. New `ObjectSchema.dropAbsentNulls`.

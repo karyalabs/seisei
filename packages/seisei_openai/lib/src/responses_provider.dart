@@ -57,6 +57,7 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
     ModelCapability.streaming,
     ModelCapability.toolCalling,
     ModelCapability.multiTurn,
+    ModelCapability.imageInput,
   });
 
   /// Error code OpenAI sends when the app has used up the share of the
@@ -482,6 +483,17 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
     return switch (message.role) {
       GenerationRole.system => [
         {'role': 'system', 'content': message.text},
+      ],
+      GenerationRole.user when message.images.isNotEmpty => [
+        {
+          'role': 'user',
+          'content': [
+            for (final image in message.images)
+              {'type': 'input_image', 'image_url': image.dataUrl},
+            if (message.text case final String text when text.isNotEmpty)
+              {'type': 'input_text', 'text': text},
+          ],
+        },
       ],
       GenerationRole.user => [
         {'role': 'user', 'content': message.text},
