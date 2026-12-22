@@ -2,9 +2,9 @@ import 'package:flutter/services.dart';
 import 'package:seisei_intents/seisei_intents.dart';
 
 /// Flutter method-channel runtime for Seisei app actions.
-final class SeiseiFlutterIntentsRuntime implements AppActionBridge {
+final class MethodChannelAppActionBridge implements AppActionBridge {
   /// Creates a Flutter app intents runtime.
-  SeiseiFlutterIntentsRuntime({
+  MethodChannelAppActionBridge({
     this._actions = const [],
     this._handlers = const {},
     this._entityQueryHandlers = const {},

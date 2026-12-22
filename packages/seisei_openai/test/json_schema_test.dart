@@ -77,23 +77,6 @@ void main() {
       expect(properties['subtitle'], {'type': 'string'});
     });
 
-    test('should accept strict output with null optional fields', () {
-      final output = {
-        'title': 'Hello',
-        'subtitle': null,
-        'rating': 3,
-        'tags': ['a'],
-        'author': {'name': 'Arya', 'email': null},
-        'contact': null,
-      };
-
-      expect(_schema.accepts(output), isFalse);
-      expect(
-        const OpenAiJsonSchemaEncoder().outputSchema(_schema).validate(output),
-        isEmpty,
-      );
-    });
-
     test('should sanitize response format names', () {
       expect(OpenAiJsonSchemaEncoder.responseFormatName(''), 'response');
       expect(OpenAiJsonSchemaEncoder.responseFormatName('a.b c'), 'a_b_c');

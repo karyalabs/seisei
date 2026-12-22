@@ -63,7 +63,6 @@ final availability = await backend.availability();
 final response = await backend.respond(
   const AppleFoundationModelsRequest(
     prompt: 'Reply with exactly: seisei-ok',
-    mode: AppleFoundationModelsMode.system,
   ),
 );
 ```

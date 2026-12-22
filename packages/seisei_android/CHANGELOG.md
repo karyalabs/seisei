@@ -6,7 +6,7 @@
   prompt with `toJsonSchema()`. `JsonStructuredOutput.encodeSchema` is gone,
   and `parse` throws `SeiseiException` with `decodeFailed` instead of
   `DecodeException`.
-- **Breaking:** the Dart SDK lower bound is now `3.11.0`, the floor of the
+- **Breaking:** the Dart SDK lower bound is now `3.14.0`, the floor of the
   shared `kiso` package.
 
 ## 0.3.0-dev.0

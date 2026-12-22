@@ -19,7 +19,7 @@ It shows three things:
   `TaskCard` validated by an `ObjectSchema`, builds a `TagflowDocument` of
   typed blocks from it and renders it with `TagflowView`.
 - **An app action.** "Add task" invokes the `add_task` `AppActionDefinition`
-  through `SeiseiFlutterIntentsRuntime` from `seisei_intents_flutter`. On Apple platforms the same
+  through `MethodChannelAppActionBridge` from `seisei_intents_flutter`. On Apple platforms the same
   definition can be turned into an App Intent with the `generate_apple_intents`
   tool from `seisei_intents`, so Siri and Shortcuts reach the same handler.
 

@@ -58,7 +58,7 @@ void main() {
       await for (final event in run.events) {
         if (event is ApprovalNeeded) {
           expect(_saved, isEmpty);
-          run.decide(event.call.id, const Decision.approve());
+          run.decide(event.call.id, const ApprovalDecision.approve());
         }
       }
 
@@ -94,7 +94,7 @@ void main() {
     final run = SeiseiClient(provider: provider).run(
       _request(),
       tools: [_weather, _save],
-      approve: const ApprovalPolicy(deny: {Effect.write}),
+      approval: const ApprovalPolicy(deny: {Effect.write}),
     );
 
     expect(await run.result, 'Okay.');
@@ -148,6 +148,37 @@ void main() {
     );
     expect(_saved, isEmpty);
     expect(waiting.log.events.last, isA<RunFailed>());
+  });
+
+  test('should survive errors thrown by tools and decoders', () async {
+    final run =
+        SeiseiClient(
+          provider: ScriptedProvider(
+            id: 'model',
+            replies: [
+              ScriptedReply.toolCalls([_call('a', 'broken')]),
+              const ScriptedReply.value(42),
+            ],
+          ),
+        ).run(
+          _request(),
+          tools: [
+            Tool.json(
+              name: 'broken',
+              description: 'Throws an Error, not an Exception.',
+              effect: Effect.read,
+              handler: (_) => throw StateError('bug'),
+            ),
+          ],
+        );
+
+    await expectLater(
+      run.result,
+      throwsSeiseiError(SeiseiErrorCode.decodeFailed),
+    );
+    final result = run.log.events.whereType<ToolFinished>().single.result;
+    expect(result.isError, isTrue);
+    expect(result.contentText, contains('bug'));
   });
 
   test('should round-trip a run log through JSON', () async {

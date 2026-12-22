@@ -35,10 +35,11 @@ class _SeiseiChatAppState extends State<SeiseiChatApp> {
 
   // The same runtime answers in-app taps and, once the generated App Intent
   // is compiled into the Apple host, Siri and Shortcuts.
-  late final SeiseiFlutterIntentsRuntime _actions = SeiseiFlutterIntentsRuntime(
-    actions: const [addTaskAction],
-    handlers: {addTaskAction.id: _controller.handleAddTask},
-  );
+  late final MethodChannelAppActionBridge _actions =
+      MethodChannelAppActionBridge(
+        actions: const [addTaskAction],
+        handlers: {addTaskAction.id: _controller.handleAddTask},
+      );
 
   @override
   void initState() {

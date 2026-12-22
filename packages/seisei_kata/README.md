@@ -1,6 +1,6 @@
 # seisei_kata
 
-kata agent sessions as [Seisei](https://github.com/devaryakjha/seisei)
+kata agent sessions as [Seisei](https://github.com/karyalabs/seisei)
 tools. The app decides what a model may see and change by granting it
 scoped access to kata controllers; the model reads and acts through two
 tools.

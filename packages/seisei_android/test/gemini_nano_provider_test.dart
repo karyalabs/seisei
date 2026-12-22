@@ -148,28 +148,40 @@ void main() {
       expect(chunks.last.value, {'title': 'Ship', 'priority': 1});
     });
 
-    test('should map native errors to providerUnavailable', () async {
-      final backend = _FakeBackend(
-        streamError: const GeminiNanoException('BUSY', 'Try later.'),
-      );
-      final provider = GeminiNanoProvider(backend: backend);
-
-      await expectLater(
-        provider
-            .stream(
-              GenerationRequest<String>(prompt: 'Hi', decode: (raw) => '$raw'),
-            )
-            .toList(),
-        throwsA(
-          isA<SeiseiException>()
-              .having(
-                (error) => error.code,
-                'code',
-                SeiseiErrorCode.providerUnavailable,
-              )
-              .having((error) => error.message, 'message', contains('BUSY')),
+    test('should stream partial values past a code fence', () async {
+      final provider = GeminiNanoProvider(
+        backend: _FakeBackend(
+          deltas: ['```json\n{"title": "Sh', 'ip", "priority": 1}\n```'],
         ),
       );
+
+      final chunks = await provider.stream(_structured()).toList();
+
+      expect(chunks.first.partialValue, {'title': 'Sh'});
+      expect(chunks[1].partialValue, {'title': 'Ship', 'priority': 1});
+      expect(chunks.last.value, {'title': 'Ship', 'priority': 1});
+    });
+
+    test('should map native error codes', () async {
+      for (final (native, code) in [
+        ('BUSY', SeiseiErrorCode.rateLimited),
+        ('REQUEST_TOO_LARGE', SeiseiErrorCode.contextLengthExceeded),
+        ('NOT_ENOUGH_DISK_SPACE', SeiseiErrorCode.providerUnavailable),
+      ]) {
+        final provider = GeminiNanoProvider(
+          backend: _FakeBackend(
+            streamError: GeminiNanoException(native, 'Try later.'),
+          ),
+        );
+        await expectLater(
+          provider.stream(GenerationRequest.text('Hi')).drain<void>(),
+          throwsA(
+            isA<SeiseiException>()
+                .having((error) => error.code, 'code', code)
+                .having((error) => error.message, 'message', contains(native)),
+          ),
+        );
+      }
     });
   });
 }

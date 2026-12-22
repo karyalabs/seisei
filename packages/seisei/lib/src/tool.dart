@@ -51,9 +51,7 @@ final class Tool<I, O> {
     required this._handler,
     this._encode,
   }) : _parameters = input.toJsonSchema() {
-    if (name.trim().isEmpty) {
-      throw ArgumentError.value(name, 'name', 'Must not be blank.');
-    }
+    _checkName(name);
   }
 
   Tool._json({
@@ -64,7 +62,22 @@ final class Tool<I, O> {
     required this._handler,
     required this._decode,
   }) : input = null,
-       _encode = null;
+       _encode = null {
+    _checkName(name);
+  }
+
+  static final _validName = RegExp(r'^[a-zA-Z0-9_-]{1,64}$');
+
+  /// Model APIs reject other names, some only once a request is sent.
+  static void _checkName(String name) {
+    if (!_validName.hasMatch(name)) {
+      throw ArgumentError.value(
+        name,
+        'name',
+        'Must be 1 to 64 letters, digits, underscores or dashes.',
+      );
+    }
+  }
 
   /// A tool whose arguments are described by a raw JSON Schema [parameters]
   /// map and passed to [handler] as decoded JSON.
@@ -89,7 +102,8 @@ final class Tool<I, O> {
     );
   }
 
-  /// Stable tool name, unique within a run.
+  /// Stable tool name, unique within a run: 1 to 64 letters, digits,
+  /// underscores or dashes.
   final String name;
 
   /// What the tool does, written for the model.
@@ -118,8 +132,8 @@ final class Tool<I, O> {
   /// Validates and decodes [call]'s arguments, runs the handler and returns
   /// the result for the model.
   ///
-  /// Never throws for bad arguments or a failing handler: both come back as
-  /// a [ToolResult] with [ToolResult.isError] set.
+  /// Never throws: bad arguments and anything the decoder or handler throws
+  /// come back as a [ToolResult] with [ToolResult.isError] set.
   Future<ToolResult> invoke(ToolCall call) async {
     final input = this.input;
     final arguments = input == null
@@ -147,7 +161,7 @@ final class Tool<I, O> {
         name: name,
         content: encode == null ? output : encode(output),
       );
-    } on Exception catch (error) {
+    } on Object catch (error) {
       return ToolResult(
         callId: call.id,
         name: name,

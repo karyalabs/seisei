@@ -121,6 +121,18 @@ final class GenerationChunk<T> {
     this.isDone = false,
   });
 
+  /// Creates the final chunk of a stream that ended in [response].
+  GenerationChunk.done(GenerationResponse<T> response)
+    : this(
+        providerId: response.providerId,
+        value: response.hasValue ? response.value : null,
+        toolCalls: response.toolCalls,
+        finishReason: response.finishReason,
+        usage: response.usage,
+        rawValue: response.rawValue,
+        isDone: true,
+      );
+
   /// Provider that produced the chunk.
   final String providerId;
 

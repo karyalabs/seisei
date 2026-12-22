@@ -1,8 +1,8 @@
 name: seisei_kata
 description: kata agent sessions as Seisei tools. A model reads the controllers an app grants it and changes them through scoped, revision-checked intents.
 version: 0.3.0-dev.0
-repository: https://github.com/devaryakjha/seisei
-issue_tracker: https://github.com/devaryakjha/seisei/issues
+repository: https://github.com/karyalabs/seisei
+issue_tracker: https://github.com/karyalabs/seisei/issues
 topics:
   - ai
   - agents

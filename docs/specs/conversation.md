@@ -11,7 +11,7 @@ kept the turns together.
 
 ## Shape
 
-`Conversation(client, instructions:, history:, tools:, approve:,
+`Conversation(client, instructions:, history:, tools:, approval:,
 maxSteps:, maxMessages:, options:)` in `package:seisei` (pure Dart).
 
 - `send(text)` returns a `Run<String>`; `ask<T>(text, schema:, fromJson:)`

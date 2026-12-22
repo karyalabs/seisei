@@ -131,14 +131,14 @@ final class FmCliBackend implements AppleFoundationModelsBackend {
 }
 
 /// The schema file the CLI reads: written from
-/// [AppleFoundationModelsRequest.schema] and deleted afterwards, or the
-/// legacy [AppleFoundationModelsRequest.schemaPath], left alone.
+/// [AppleFoundationModelsRequest.schema] and deleted afterwards. The path is
+/// `null` without a schema.
 final class _SchemaFile {
   const _SchemaFile(this.path, this._directory);
 
   static Future<_SchemaFile> open(AppleFoundationModelsRequest request) async {
     final schema = request.schema;
-    if (schema == null) return _SchemaFile(request.schemaPath, null);
+    if (schema == null) return const _SchemaFile(null, null);
     final directory = await Directory.systemTemp.createTemp(
       'seisei_afm_schema_',
     );

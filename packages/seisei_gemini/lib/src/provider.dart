@@ -1,12 +1,11 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:http/http.dart' as http;
+import 'package:seisei/provider.dart';
 import 'package:seisei/seisei.dart';
 import 'package:seisei_gemini/src/message.dart';
-import 'package:seisei_gemini/src/partial_json.dart';
-import 'package:seisei_gemini/src/retry.dart';
+import 'package:seisei_http/seisei_http.dart';
 
 /// Seisei provider for the Google Gemini API
 /// (`models/{model}:generateContent` and `:streamGenerateContent`).
@@ -32,7 +31,7 @@ final class GeminiProvider implements SeiseiProvider {
     required this._apiKey,
     Uri? baseUrl,
     this.headers = const {},
-    this.retry,
+    RetryPolicy? retry,
     this.id = 'gemini',
     Set<ModelCapability>? capabilities,
     http.Client? httpClient,
@@ -42,8 +41,11 @@ final class GeminiProvider implements SeiseiProvider {
            ModelCapability.onDeviceInference,
          }),
        ),
-       _client = httpClient ?? http.Client(),
-       _ownsClient = httpClient == null;
+       _http = ModelHttpClient(
+         service: 'the Gemini API',
+         retry: retry,
+         httpClient: httpClient,
+       );
 
   /// The Gemini API base URL, version included.
   static final Uri defaultBaseUrl = Uri.parse(
@@ -56,6 +58,7 @@ final class GeminiProvider implements SeiseiProvider {
     ModelCapability.streaming,
     ModelCapability.toolCalling,
     ModelCapability.multiTurn,
+    ModelCapability.imageInput,
     ModelCapability.stopSequences,
     ModelCapability.seed,
   });
@@ -92,14 +95,13 @@ final class GeminiProvider implements SeiseiProvider {
 
   /// Retries for rate limits and transient server errors, or `null` to fail
   /// on the first error.
-  final GeminiRetryPolicy? retry;
+  RetryPolicy? get retry => _http.retry;
 
   /// Capabilities of the configured model.
   final Set<ModelCapability> capabilities;
 
   final String _apiKey;
-  final http.Client _client;
-  final bool _ownsClient;
+  final ModelHttpClient _http;
 
   /// Parts of recent replies that called functions, keyed by the first
   /// tool call id, so a tool loop can send them back with their thought
@@ -129,9 +131,7 @@ final class GeminiProvider implements SeiseiProvider {
   }
 
   /// Closes the HTTP client if this provider created it.
-  void close() {
-    if (_ownsClient) _client.close();
-  }
+  void close() => _http.close();
 
   /// Reports configuration readiness without contacting the API.
   @override
@@ -153,37 +153,30 @@ final class GeminiProvider implements SeiseiProvider {
   Future<GenerationResponse<T>> generate<T>(
     GenerationRequest<T> request,
   ) async {
-    await _check(request);
+    await checkCanServe(request);
     final abort = GenerationAbort(
       timeout: request.timeout,
       cancellation: request.cancellation,
     );
-    final String body;
+    final JsonMap json;
     try {
-      final response = await _send(request, stream: false, abort: abort);
-      body = await abort.guard(response.stream.bytesToString());
-    } on SeiseiException {
-      rethrow;
-    } on Object catch (error) {
-      throw abort.isAborted ? abort.exception : _unreachable(error);
+      json = await _http.post(
+        generateUrl,
+        body: _body(request),
+        headers: _headers,
+        abort: abort,
+        onFailure: _httpError,
+      );
     } finally {
       abort.close();
     }
-
-    final decoded = _decodeJson(body);
-    if (decoded is! Map) {
-      throw const SeiseiException(
-        SeiseiErrorCode.decodeFailed,
-        'The Gemini response is not a JSON object.',
-      );
-    }
-    final reply = _ReplyBuilder()..add(_stringKeyed(decoded));
-    return _response(request, _message(reply, raw: decoded));
+    final reply = _ReplyBuilder()..add(json);
+    return _response(request, _message(reply, raw: json));
   }
 
   @override
   Stream<GenerationChunk<T>> stream<T>(GenerationRequest<T> request) async* {
-    await _check(request, additional: {ModelCapability.streaming});
+    await checkCanServe(request, streaming: true);
     final abort = GenerationAbort(
       timeout: request.timeout,
       cancellation: request.cancellation,
@@ -199,137 +192,37 @@ final class GeminiProvider implements SeiseiProvider {
     GenerationRequest<T> request,
     GenerationAbort abort,
   ) async* {
-    final response = await _send(request, stream: true, abort: abort);
+    final chunks = ReplyStream(request, providerId: id);
     final reply = _ReplyBuilder();
-    final parser = request.schema == null ? null : PartialJsonParser();
-    Object? previousSnapshot;
-
-    await for (final data in _serverSentData(
-      response.stream,
-      onError: (error) => abort.isAborted
-          ? abort.exception
-          : SeiseiException(
-              SeiseiErrorCode.providerUnavailable,
-              'The connection to $streamUrl was lost while streaming.',
-              source: error,
-            ),
+    await for (final event in _http.postForEvents(
+      streamUrl,
+      body: _body(request),
+      headers: _headers,
+      abort: abort,
+      onFailure: _httpError,
     )) {
-      final event = _decodeJson(data);
-      if (event is! Map) continue;
-      if (event['error'] != null) {
-        throw _apiError(event['error'], status: null);
+      if (event['error'] case final JsonMap error) {
+        throw _apiError(HttpFailure((error['code'] as num?)?.toInt() ?? 500), {
+          ...error,
+        });
       }
-      final text = reply.add(_stringKeyed(event));
-      if (text.isEmpty) continue;
-      var ops = const <ValueOp>[];
-      T? partialValue;
-      if (parser?.add(text) case final snapshot?) {
-        ops = diffJson(
-          previousSnapshot ?? _emptySnapshotFor(snapshot),
-          snapshot,
-        );
-        previousSnapshot = snapshot;
-        partialValue = _tryDecode(request, snapshot);
-      }
-      yield GenerationChunk<T>(
-        providerId: id,
-        delta: text,
-        partialValue: partialValue,
-        outputOps: ops,
-        rawValue: event,
+      final text = reply.add(event);
+      if (text.isNotEmpty) yield chunks.add(text, rawValue: event);
+    }
+    if (reply.finishReason == null && reply.blockReason == null) {
+      throw const SeiseiException(
+        SeiseiErrorCode.network,
+        'The Gemini API ended the stream before the reply was complete.',
       );
     }
-
-    final result = _response(request, _message(reply));
-    yield GenerationChunk<T>(
-      providerId: id,
-      value: result.hasValue ? result.value : null,
-      toolCalls: result.toolCalls,
-      finishReason: result.finishReason,
-      usage: result.usage,
-      rawValue: result.rawValue,
-      isDone: true,
-    );
+    yield GenerationChunk<T>.done(_response(request, _message(reply)));
   }
 
-  Future<void> _check<T>(
-    GenerationRequest<T> request, {
-    Set<ModelCapability> additional = const {},
-  }) async {
-    final available = await availability();
-    if (!available.isAvailable) {
-      throw SeiseiException(
-        SeiseiErrorCode.providerUnavailable,
-        available.reason ?? 'The Gemini provider is unavailable.',
-      );
-    }
-    final unsupported = {
-      ...request.requiredCapabilities,
-      ...additional,
-    }.difference(available.capabilities);
-    if (unsupported.isNotEmpty) {
-      throw UnsupportedCapabilityException(
-        providerId: id,
-        unsupportedCapabilities: unsupported,
-      );
-    }
-    if (request.privacyPolicy != PrivacyPolicy.cloudAllowed) {
-      throw PrivacyPolicyRejectedException(request.privacyPolicy, id);
-    }
-  }
-
-  /// Sends [request] and returns a successful response, retrying under
-  /// [retry]. Fails with a [SeiseiException].
-  Future<http.StreamedResponse> _send<T>(
-    GenerationRequest<T> request, {
-    required bool stream,
-    required GenerationAbort abort,
-  }) async {
-    final body = jsonEncode(_body(request));
-    final url = stream ? streamUrl : generateUrl;
-    for (var attempt = 1; ; attempt++) {
-      SeiseiException failure;
-      var retryable = false;
-      Duration? retryAfter;
-      try {
-        abort.throwIfAborted();
-        final httpRequest =
-            http.AbortableRequest('POST', url, abortTrigger: abort.trigger)
-              ..headers.addAll({
-                'content-type': 'application/json',
-                'accept': stream ? 'text/event-stream' : 'application/json',
-                'x-goog-api-key': _apiKey,
-                ...headers,
-              })
-              ..body = body;
-        final response = await abort.guard(_client.send(httpRequest));
-        final status = response.statusCode;
-        if (status >= 200 && status < 300) return response;
-        final errorBody = await abort.guard(response.stream.bytesToString());
-        failure = _httpError(status, errorBody, response.headers);
-        retryable = _retryableStatuses.contains(status);
-        if (failure is RateLimitedException) retryAfter = failure.retryAfter;
-      } on SeiseiException {
-        if (abort.isAborted) throw abort.exception;
-        rethrow;
-      } on Object catch (error) {
-        if (abort.isAborted) throw abort.exception;
-        failure = _unreachable(error);
-        retryable = true;
-      }
-      final delay = retryable
-          ? retry?.delayAfter(attempt, retryAfter: retryAfter)
-          : null;
-      if (delay == null) throw failure;
-      await abort.guard(Future<void>.delayed(delay));
-    }
-  }
-
-  static const _retryableStatuses = {408, 429, 500, 502, 503, 504};
+  Map<String, String> _headers() => {'x-goog-api-key': _apiKey, ...headers};
 
   Map<String, Object?> _body<T>(GenerationRequest<T> request) {
     final extra = switch (request.metadata[requestOptionsMetadataKey]) {
-      final Map<Object?, Object?> map => _stringKeyed(map),
+      final JsonMap map => map,
       _ => const <String, Object?>{},
     };
     final schema = request.schema;
@@ -340,8 +233,7 @@ final class GeminiProvider implements SeiseiProvider {
         if (message.role == GenerationRole.system) ?message.text,
     ];
     final generationConfig = {
-      if (extra['generationConfig'] case final Map<Object?, Object?> config)
-        ..._stringKeyed(config),
+      if (extra['generationConfig'] case final JsonMap config) ...config,
       'temperature': ?options.temperature,
       'maxOutputTokens': ?options.maxOutputTokens,
       if (options.stopSequences.isNotEmpty)
@@ -407,7 +299,12 @@ final class GeminiProvider implements SeiseiProvider {
       case GenerationRole.system:
         return null;
       case GenerationRole.user:
-        return [_text(message.text ?? '')];
+        return [
+          for (final image in message.images) _image(image),
+          if (message.text case final text?
+              when text.isNotEmpty || message.images.isEmpty)
+            _text(text),
+        ];
       case GenerationRole.assistant:
         final calls = message.toolCalls;
         if (calls.isNotEmpty) {
@@ -444,6 +341,35 @@ final class GeminiProvider implements SeiseiProvider {
 
   static Map<String, Object?> _text(String text) => {'text': text};
 
+  static Map<String, Object?> _image(GenerationImage image) {
+    return switch (image.url) {
+      final url? => {
+        'fileData': {
+          'mimeType': _imageMimeType(url),
+          'fileUri': url.toString(),
+        },
+      },
+      null => {
+        'inlineData': {'mimeType': image.mimeType, 'data': image.base64Data},
+      },
+    };
+  }
+
+  /// The API wants a media type next to every file URL, and an image URL
+  /// carries none, so it is read from the path. `image/jpeg` is the guess
+  /// for a path without a known extension.
+  static String _imageMimeType(Uri url) {
+    final path = url.path.toLowerCase();
+    return switch (path.substring(path.lastIndexOf('.') + 1)) {
+      'png' => 'image/png',
+      'webp' => 'image/webp',
+      'bmp' => 'image/bmp',
+      'heic' => 'image/heic',
+      'heif' => 'image/heif',
+      _ => 'image/jpeg',
+    };
+  }
+
   GeminiMessage _message(_ReplyBuilder reply, {Object? raw}) {
     final parts = reply.parts;
     final texts = [
@@ -461,7 +387,7 @@ final class GeminiProvider implements SeiseiProvider {
           id: id is String && id.isNotEmpty ? id : _localId(),
           name: call['name'] as String? ?? '',
           arguments: switch (call['args']) {
-            final Map<Object?, Object?> args => _stringKeyed(args),
+            final JsonMap args => args,
             _ => const {},
           },
         ),
@@ -525,7 +451,7 @@ final class GeminiProvider implements SeiseiProvider {
       );
     }
     return GenerationResponse<T>(
-      value: _decodeValue(request, message, finishReason),
+      value: request.decodeText(message.text, finishReason: finishReason),
       toolCalls: message.toolCalls,
       providerId: id,
       finishReason: finishReason,
@@ -559,117 +485,54 @@ final class GeminiProvider implements SeiseiProvider {
     );
   }
 
-  T _decodeValue<T>(
-    GenerationRequest<T> request,
-    GeminiMessage message,
-    FinishReason? finishReason,
-  ) {
-    try {
-      final schema = request.schema;
-      if (schema == null) return request.decode(message.text);
-      final Object? parsed;
-      try {
-        parsed = jsonDecode(message.text ?? '');
-      } on FormatException catch (error) {
-        throw SeiseiException(
-          SeiseiErrorCode.decodeFailed,
-          'The ${schema.name ?? 'structured'} response is not valid JSON: '
-          '${error.message}',
-          source: message.text,
-        );
-      }
-      schema.checkOutput(parsed);
-      return request.decode(parsed);
-    } on SeiseiException catch (error) {
-      if (finishReason == FinishReason.length &&
-          error.code == SeiseiErrorCode.decodeFailed) {
-        throw SeiseiException(
-          SeiseiErrorCode.truncated,
-          'The reply hit the output token limit before it was complete: '
-          '${error.message}',
-          source: error,
-        );
-      }
-      rethrow;
-    } on Object catch (error) {
-      throw SeiseiException(
-        SeiseiErrorCode.decodeFailed,
-        'The response decoder failed: $error',
-        source: error,
-      );
-    }
-  }
-
-  T? _tryDecode<T>(GenerationRequest<T> request, Object? snapshot) {
-    try {
-      return request.decode(snapshot);
-    } on Object {
-      return null;
-    }
-  }
-
-  SeiseiException _httpError(
-    int status,
-    String body,
-    Map<String, String> headers,
-  ) {
-    Object? error;
-    try {
-      final decoded = jsonDecode(body);
-      if (decoded is Map) error = decoded['error'];
-    } on FormatException {
-      error = null;
-    }
-    final header = int.tryParse(headers['retry-after']?.trim() ?? '');
-    return _apiError(
-      error,
-      status: status,
-      retryAfter: header == null ? null : Duration(seconds: header),
-    );
-  }
+  SeiseiException _httpError(HttpFailure failure) =>
+      _apiError(failure, failure.error);
 
   /// Maps a Google API `error` object, from an HTTP error body or a stream
   /// event, to a [SeiseiException].
-  SeiseiException _apiError(
-    Object? error, {
-    required int? status,
-    Duration? retryAfter,
-  }) {
-    final map = error is Map ? error : const <Object?, Object?>{};
-    final code = status ?? (map['code'] as num?)?.toInt();
-    final grpcStatus = map['status'] as String?;
-    final detail = map['message'] as String?;
+  static SeiseiException _apiError(HttpFailure failure, JsonMap error) {
+    final grpcStatus = error['status'] as String?;
+    final detail = error['message'] as String? ?? '';
     final details = [
-      if (map['details'] case final List<Object?> list)
-        ...list.whereType<Map<Object?, Object?>>(),
+      if (error['details'] case final List<Object?> list)
+        ...list.whereType<JsonMap>(),
     ];
-    final reasons = {for (final d in details) ?d['reason'] as String?};
-    final message =
-        'The Gemini API returned '
-        '${code == null ? 'an error' : 'HTTP $code'}'
-        '${grpcStatus == null ? '' : ' ($grpcStatus)'}'
-        '${detail == null ? '.' : ': $detail'}';
-    if (code == 429 || grpcStatus == 'RESOURCE_EXHAUSTED') {
-      return RateLimitedException(
-        message,
-        retryAfter: retryAfter ?? _retryDelay(details),
-        source: error,
-      );
-    }
-    final seiseiCode = switch ((code, grpcStatus)) {
-      (401 || 403, _) || (_, 'UNAUTHENTICATED' || 'PERMISSION_DENIED') =>
+    final code = switch (grpcStatus) {
+      _ when details.any((d) => d['reason'] == 'API_KEY_INVALID') =>
         SeiseiErrorCode.unauthorized,
-      _ when reasons.contains('API_KEY_INVALID') =>
-        SeiseiErrorCode.unauthorized,
-      (408 || 504, _) || (_, 'DEADLINE_EXCEEDED') => SeiseiErrorCode.timeout,
-      _ => SeiseiErrorCode.providerUnavailable,
+      'INVALID_ARGUMENT'
+          when detail.contains('token count') && detail.contains('exceeds') =>
+        SeiseiErrorCode.contextLengthExceeded,
+      'RESOURCE_EXHAUSTED' => SeiseiErrorCode.rateLimited,
+      'UNAUTHENTICATED' || 'PERMISSION_DENIED' => SeiseiErrorCode.unauthorized,
+      'DEADLINE_EXCEEDED' => SeiseiErrorCode.timeout,
+      _ => null,
     };
-    return SeiseiException(seiseiCode, message, source: error);
+    return failure.toException(
+      'The Gemini API returned HTTP ${failure.status}'
+      '${grpcStatus == null ? '' : ' ($grpcStatus)'}'
+      '${detail.isEmpty ? '.' : ': $detail'}',
+      code: code,
+      retryAfter: _retryDelay(details),
+      isQuota: _isDailyQuota(details),
+      source: error.isEmpty ? null : error,
+    );
   }
+
+  /// Whether a `google.rpc.QuotaFailure` detail names a per-day quota, which
+  /// a short wait does not refill.
+  static bool _isDailyQuota(List<JsonMap> details) => details.any(
+    (detail) => switch (detail['violations']) {
+      final List<Object?> violations => violations.whereType<JsonMap>().any(
+        (violation) => '${violation['quotaId']}'.contains('PerDay'),
+      ),
+      _ => false,
+    },
+  );
 
   /// Reads `retryDelay` (such as `"37s"`) from a `google.rpc.RetryInfo`
   /// error detail.
-  static Duration? _retryDelay(List<Map<Object?, Object?>> details) {
+  static Duration? _retryDelay(List<JsonMap> details) {
     for (final detail in details) {
       if (detail['retryDelay'] case final String delay) {
         final seconds = double.tryParse(delay.replaceFirst(RegExp(r's$'), ''));
@@ -679,14 +542,6 @@ final class GeminiProvider implements SeiseiProvider {
       }
     }
     return null;
-  }
-
-  SeiseiException _unreachable(Object error) {
-    return SeiseiException(
-      SeiseiErrorCode.providerUnavailable,
-      'Could not reach the Gemini API at $generateUrl.',
-      source: error,
-    );
   }
 }
 
@@ -702,14 +557,14 @@ final class _ReplyBuilder {
   /// Adds one response and returns the reply text it adds.
   String add(Map<String, Object?> response) {
     model = response['modelVersion'] as String? ?? model;
-    if (response['usageMetadata'] case final Map<Object?, Object?> u) {
-      usage = _stringKeyed(u);
+    if (response['usageMetadata'] case final JsonMap u) {
+      usage = u;
     }
-    if (response['promptFeedback'] case final Map<Object?, Object?> f) {
+    if (response['promptFeedback'] case final JsonMap f) {
       blockReason = f['blockReason'] as String? ?? blockReason;
     }
     final candidate = switch (response['candidates']) {
-      [final Map<Object?, Object?> first, ...] => first,
+      [final JsonMap first, ...] => first,
       _ => null,
     };
     if (candidate == null) return '';
@@ -718,8 +573,8 @@ final class _ReplyBuilder {
     final incoming = content is Map ? content['parts'] : null;
     if (incoming is! List) return '';
     final text = StringBuffer();
-    for (final part in incoming.whereType<Map<Object?, Object?>>()) {
-      final next = _stringKeyed(part);
+    for (final part in incoming.whereType<JsonMap>()) {
+      final next = {...part};
       final value = next['text'];
       final isThought = next['thought'] == true;
       if (value is String && !isThought) text.write(value);
@@ -740,59 +595,4 @@ final class _ReplyBuilder {
     }
     return text.toString();
   }
-}
-
-/// Splits a `text/event-stream` body into the `data` of each event.
-///
-/// Transport errors are passed to [onError] and the result is thrown.
-Stream<String> _serverSentData(
-  Stream<List<int>> bytes, {
-  required SeiseiException Function(Object error) onError,
-}) async* {
-  final data = <String>[];
-  final lines = bytes
-      .transform(utf8.decoder)
-      .transform(const LineSplitter())
-      .handleError(
-        (Object error) => throw onError(error),
-        test: (error) => error is! SeiseiException,
-      );
-  await for (final line in lines) {
-    if (line.isEmpty) {
-      if (data.isNotEmpty) {
-        yield data.join('\n');
-        data.clear();
-      }
-      continue;
-    }
-    if (line.startsWith('data:')) {
-      final value = line.substring(5);
-      data.add(value.startsWith(' ') ? value.substring(1) : value);
-    }
-  }
-  if (data.isNotEmpty) yield data.join('\n');
-}
-
-Object? _decodeJson(String source) {
-  try {
-    return jsonDecode(source);
-  } on FormatException catch (error) {
-    throw SeiseiException(
-      SeiseiErrorCode.decodeFailed,
-      'The Gemini API returned invalid JSON: ${error.message}',
-      source: source,
-    );
-  }
-}
-
-Object? _emptySnapshotFor(Object? snapshot) {
-  return switch (snapshot) {
-    Map<Object?, Object?> _ => const <Object?, Object?>{},
-    List<Object?> _ => const <Object?>[],
-    _ => null,
-  };
-}
-
-Map<String, Object?> _stringKeyed(Map<Object?, Object?> value) {
-  return value.map((key, mapValue) => MapEntry('$key', mapValue));
 }

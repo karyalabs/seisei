@@ -1,8 +1,8 @@
 name: seisei_gemini
 description: Google Gemini API provider for Seisei. Text, structured output, streaming, and tool calling with Gemini models.
 version: 0.3.0-dev.0
-repository: https://github.com/devaryakjha/seisei
-issue_tracker: https://github.com/devaryakjha/seisei/issues
+repository: https://github.com/karyalabs/seisei
+issue_tracker: https://github.com/karyalabs/seisei/issues
 topics:
   - ai
   - dart
@@ -17,6 +17,7 @@ resolution: workspace
 dependencies:
   http: ^1.5.0
   seisei: ^0.3.0-dev.0
+  seisei_http: ^0.3.0-dev.0
 
 dev_dependencies:
   test: ^1.26.0

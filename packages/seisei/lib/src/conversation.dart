@@ -3,8 +3,8 @@ import 'dart:convert';
 
 import 'package:kiso/kiso.dart';
 import 'package:seisei/src/cancellation.dart';
+import 'package:seisei/src/capability.dart';
 import 'package:seisei/src/client.dart';
-import 'package:seisei/src/error.dart';
 import 'package:seisei/src/message.dart';
 import 'package:seisei/src/request.dart';
 import 'package:seisei/src/run.dart';
@@ -36,21 +36,24 @@ final class Conversation {
   /// Starts a conversation on [client], optionally from an earlier
   /// [history].
   ///
-  /// [instructions], [tools], [approve], [maxSteps] and [options] apply to
-  /// every turn. With [maxMessages], each request carries at most that many
-  /// history messages: the oldest whole turns are left out (never a tool
-  /// call without its result), system messages in [history] are always
-  /// kept, and the newest turn is sent whole even when it alone is longer.
-  /// [history] itself keeps every message.
+  /// [instructions], [tools], [approval], [maxSteps], [options] and
+  /// [privacyPolicy] apply to every turn.
+  ///
+  /// With [maxMessages], each request carries at most that many history
+  /// messages: the oldest whole turns are left out (never a tool call
+  /// without its result), system messages in [history] are always kept, and
+  /// the newest turn is sent whole even when it alone is longer. [history]
+  /// itself keeps every message.
   Conversation(
     this.client, {
     this.instructions,
     List<GenerationMessage> history = const [],
     List<Tool<Object?, Object?>> tools = const [],
-    this.approve = ApprovalPolicy.standard,
+    this.approval = ApprovalPolicy.standard,
     this.maxSteps = 8,
     this.maxMessages,
     this.options = const GenerationOptions(),
+    this.privacyPolicy = PrivacyPolicy.onDevicePreferred,
   }) : tools = List.unmodifiable(tools),
        _history = List.of(history) {
     if (maxMessages case final max? when max < 1) {
@@ -70,20 +73,22 @@ final class Conversation {
     SeiseiClient client, {
     String? instructions,
     List<Tool<Object?, Object?>> tools = const [],
-    ApprovalPolicy approve = ApprovalPolicy.standard,
+    ApprovalPolicy approval = ApprovalPolicy.standard,
     int maxSteps = 8,
     int? maxMessages,
     GenerationOptions options = const GenerationOptions(),
+    PrivacyPolicy privacyPolicy = PrivacyPolicy.onDevicePreferred,
   }) {
     return Conversation(
       client,
       instructions: instructions,
       history: _format.decode(json).body,
       tools: tools,
-      approve: approve,
+      approval: approval,
       maxSteps: maxSteps,
       maxMessages: maxMessages,
       options: options,
+      privacyPolicy: privacyPolicy,
     );
   }
 
@@ -124,7 +129,7 @@ final class Conversation {
   final List<Tool<Object?, Object?>> tools;
 
   /// Which tool calls wait for `Run.decide`.
-  final ApprovalPolicy approve;
+  final ApprovalPolicy approval;
 
   /// Most generations one turn may take while calling tools.
   final int maxSteps;
@@ -134,6 +139,12 @@ final class Conversation {
 
   /// Sampling options for turns that do not set their own.
   final GenerationOptions options;
+
+  /// Where turns may run, for the ones started with [send], [ask] or
+  /// [retry]. A cloud provider needs [PrivacyPolicy.cloudAllowed], or a
+  /// `SeiseiRouter` that allows cloud fallback. [sendRequest] uses the
+  /// request's own policy.
+  final PrivacyPolicy privacyPolicy;
 
   final List<GenerationMessage> _history;
   final _changes = StreamController<void>.broadcast();
@@ -163,13 +174,19 @@ final class Conversation {
   /// turn starts or [undo] or [clear] drops it. [retry] sends it again.
   List<GenerationMessage>? get failed => _failed?.messages;
 
-  /// Sends [text] as the next user turn and answers in text.
-  Run<String> send(String text, {CancellationToken? cancellation}) {
+  /// Sends [text], and any [images] it refers to, as the next user turn and
+  /// answers in text.
+  Run<String> send(
+    String text, {
+    List<GenerationImage> images = const [],
+    CancellationToken? cancellation,
+  }) {
     return sendRequest(
-      GenerationRequest<String>(
-        prompt: text,
-        decode: _decodeText,
+      GenerationRequest.text(
+        text,
+        images: images,
         options: options,
+        privacyPolicy: privacyPolicy,
         cancellation: cancellation,
       ),
     );
@@ -182,6 +199,7 @@ final class Conversation {
     String text, {
     required ObjectSchema schema,
     required T Function(Map<String, Object?> json) fromJson,
+    List<GenerationImage> images = const [],
     CancellationToken? cancellation,
   }) {
     return sendRequest(
@@ -189,7 +207,9 @@ final class Conversation {
         prompt: text,
         schema: schema,
         fromJson: fromJson,
+        images: images,
         options: options,
+        privacyPolicy: privacyPolicy,
         cancellation: cancellation,
       ),
     );
@@ -246,8 +266,9 @@ final class Conversation {
           (messages) => _start<String>(
             GenerationRequest<String>.conversation(
               messages: messages,
-              decode: _decodeText,
+              decode: GenerationRequest.decodeAsText,
               options: options,
+              privacyPolicy: privacyPolicy,
             ),
           ),
         );
@@ -340,7 +361,7 @@ final class Conversation {
           ? request.copyWith(instructions: instructions)
           : request,
       tools: tools,
-      approve: approve,
+      approval: approval,
       maxSteps: maxSteps,
     );
   }
@@ -414,16 +435,6 @@ final class Conversation {
     }
     return messages;
   }
-
-  static String _decodeText(Object? raw) => switch (raw) {
-    final String text => text,
-    null => '',
-    _ => throw SeiseiException(
-      SeiseiErrorCode.decodeFailed,
-      'Expected a text reply.',
-      source: raw,
-    ),
-  };
 }
 
 /// A turn's messages and how to start a run for it.

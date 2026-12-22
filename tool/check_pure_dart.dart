@@ -8,6 +8,7 @@ const _pureDartPackages = [
   'seisei_openai',
   'seisei_anthropic',
   'seisei_gemini',
+  'seisei_http',
   'seisei_chatgpt',
   'seisei_android',
   'seisei_apple',

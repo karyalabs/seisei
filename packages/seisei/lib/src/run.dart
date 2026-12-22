@@ -11,13 +11,13 @@ import 'package:seisei/src/tool.dart';
 
 /// The app's answer to an [ApprovalNeeded] event.
 @immutable
-final class Decision {
+final class ApprovalDecision {
   /// Lets the call run.
-  const Decision.approve() : approved = true, reason = null;
+  const ApprovalDecision.approve() : approved = true, reason = null;
 
   /// Refuses the call. The model is told it was denied, with [reason] when
   /// given, and may carry on without it.
-  const Decision.deny({this.reason}) : approved = false;
+  const ApprovalDecision.deny({this.reason}) : approved = false;
 
   /// Whether the call may run.
   final bool approved;
@@ -27,7 +27,7 @@ final class Decision {
 }
 
 /// Decides, from a tool's [Effect], whether a call runs straight away, waits
-/// for the app's [Decision], or is denied without asking.
+/// for the app's [ApprovalDecision], or is denied without asking.
 @immutable
 final class ApprovalPolicy {
   /// Asks before tools whose effect is in [ask], denies tools whose effect
@@ -80,16 +80,16 @@ final class Run<T> {
   /// Starts a run of [request] with [tools] on [_provider]. Most apps call
   /// `SeiseiClient.run` instead.
   ///
-  /// Each tool call is checked against [approve] first. A run that is still
+  /// Each tool call is checked against [approval] first. A run that is still
   /// calling tools after [maxSteps] generations fails with
   /// [SeiseiErrorCode.toolStepLimitExceeded].
   Run({
     required this._provider,
     required GenerationRequest<T> request,
     List<Tool<Object?, Object?>> tools = const [],
-    ApprovalPolicy approve = ApprovalPolicy.standard,
+    ApprovalPolicy approval = ApprovalPolicy.standard,
     int maxSteps = 8,
-  }) : _policy = approve,
+  }) : _policy = approval,
        _maxSteps = maxSteps,
        _tools = {for (final tool in tools) tool.name: tool} {
     if (maxSteps < 1) {
@@ -127,7 +127,7 @@ final class Run<T> {
   final _cancellation = CancellationToken();
   final _result = Completer<T>();
   final _events = <RunEvent>[];
-  final _pending = <String, Completer<Decision>>{};
+  final _pending = <String, Completer<ApprovalDecision>>{};
   var _changed = Completer<void>();
 
   /// Every event so far, then each new one until the run ends.
@@ -162,7 +162,7 @@ final class Run<T> {
   /// Answers the [ApprovalNeeded] event for [callId].
   ///
   /// Throws a [StateError] when no call with that id is waiting.
-  void decide(String callId, Decision decision) {
+  void decide(String callId, ApprovalDecision decision) {
     final pending = _pending.remove(callId);
     if (pending == null) {
       throw StateError('No tool call "$callId" is waiting for approval.');
@@ -176,7 +176,7 @@ final class Run<T> {
     if (isDone) return;
     _cancellation.cancel();
     for (final pending in _pending.values) {
-      pending.complete(const Decision.deny(reason: 'cancelled'));
+      pending.complete(const ApprovalDecision.deny(reason: 'cancelled'));
     }
     _pending.clear();
   }
@@ -194,7 +194,15 @@ final class Run<T> {
       for (var step = 1; ; step++) {
         final reply = await _generate(step);
         if (reply.toolCalls.isEmpty) {
-          _finish(RunFinished(output: reply.output), reply.value as T);
+          final value = reply.value;
+          if (value is! T) {
+            throw SeiseiException(
+              SeiseiErrorCode.decodeFailed,
+              'The provider ended the reply without a $T value.',
+              source: reply.output,
+            );
+          }
+          _finish(RunFinished(output: reply.output), value);
           return;
         }
         if (step >= _maxSteps) {
@@ -220,10 +228,12 @@ final class Run<T> {
       }
     } on SeiseiException catch (error) {
       _fail(error);
-    } on Exception catch (error) {
+    } on Object catch (error) {
+      // Errors too: a run that never ends is worse than one that reports a
+      // bug in a provider.
       _fail(
         SeiseiException(
-          SeiseiErrorCode.providerUnavailable,
+          SeiseiErrorCode.unknown,
           '$error',
           source: error,
         ),
@@ -306,12 +316,16 @@ final class Run<T> {
   }
 
   /// Returns `null` when the call needs no decision.
-  Future<Decision?> _approve(int step, ToolCall call, Effect effect) async {
+  Future<ApprovalDecision?> _approve(
+    int step,
+    ToolCall call,
+    Effect effect,
+  ) async {
     if (_policy.deny.contains(effect)) {
-      return const Decision.deny(reason: 'not allowed by policy');
+      return const ApprovalDecision.deny(reason: 'not allowed by policy');
     }
     if (!_policy.ask.contains(effect)) return null;
-    final decision = Completer<Decision>();
+    final decision = Completer<ApprovalDecision>();
     _pending[call.id] = decision;
     _emit(ApprovalNeeded(step: step, call: call, effect: effect));
     return decision.future;

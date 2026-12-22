@@ -41,7 +41,6 @@ void main() {
         expect(call.arguments, {
           'requestId': 0,
           'prompt': 'Hello',
-          'mode': 'system',
         });
         return 'native-ok';
       });
@@ -55,7 +54,6 @@ void main() {
       final response = await backend.respond(
         const AppleFoundationModelsRequest(
           prompt: 'Hello',
-          mode: AppleFoundationModelsMode.system,
         ),
       );
 
@@ -76,8 +74,7 @@ void main() {
         expect(call.arguments, {
           'requestId': 0,
           'prompt': 'Reply as JSON.',
-          'mode': 'system',
-          'schemaPath': '/tmp/schema.json',
+          'schema': '{"title":"Answer"}',
         });
         return {'answer': 'native-ok'};
       });
@@ -91,8 +88,7 @@ void main() {
       final response = await backend.respond(
         const AppleFoundationModelsRequest(
           prompt: 'Reply as JSON.',
-          mode: AppleFoundationModelsMode.system,
-          schemaPath: '/tmp/schema.json',
+          schema: {'title': 'Answer'},
         ),
       );
 
@@ -152,7 +148,6 @@ void main() {
 
     const request = AppleFoundationModelsRequest(
       prompt: 'Hello',
-      mode: AppleFoundationModelsMode.system,
       schema: {'type': 'object'},
     );
 
@@ -161,7 +156,6 @@ void main() {
         expect(arguments, {
           'requestId': requestId,
           'prompt': 'Hello',
-          'mode': 'system',
           'schema': '{"type":"object"}',
         });
         events
@@ -289,7 +283,6 @@ void main() {
       await backend.respond(
         const AppleFoundationModelsRequest(
           prompt: 'Hi',
-          mode: AppleFoundationModelsMode.system,
           sessionId: 'chat',
         ),
       );
@@ -310,7 +303,6 @@ void main() {
       () => backend.respond(
         const AppleFoundationModelsRequest(
           prompt: 'Hello',
-          mode: AppleFoundationModelsMode.system,
           stream: true,
         ),
       ),
@@ -344,7 +336,6 @@ void main() {
         ).respond(
           AppleFoundationModelsRequest(
             prompt: 'Hi',
-            mode: AppleFoundationModelsMode.system,
             abortTrigger: abort.future,
           ),
         );

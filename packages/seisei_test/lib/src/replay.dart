@@ -103,8 +103,8 @@ Future<Run<T>> replayRun<T>(
         :final reason,
       ))
         callId: approved
-            ? const Decision.approve()
-            : Decision.deny(reason: reason),
+            ? const ApprovalDecision.approve()
+            : ApprovalDecision.deny(reason: reason),
   };
   final run = start(SeiseiClient(provider: ReplayProvider(log)));
   await for (final event in run.events) {

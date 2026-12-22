@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -36,7 +37,7 @@ void main() {
   late List<Map<String, Object?>> bodies;
   late GeminiProvider provider;
 
-  GeminiProvider build({GeminiRetryPolicy? retry}) => GeminiProvider(
+  GeminiProvider build({RetryPolicy? retry}) => GeminiProvider(
     model: 'gemini-test',
     apiKey: 'test-key',
     retry: retry,
@@ -137,6 +138,61 @@ void main() {
         'seed': 7,
       },
     });
+  });
+
+  test('should send images before the text', () async {
+    replies.add(
+      _json(
+        _candidate([
+          {'text': 'A cat.'},
+        ]),
+      ),
+    );
+    final png = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10]);
+
+    await provider.generate(
+      GenerationRequest.text(
+        'What is this?',
+        images: [
+          GenerationImage.bytes(png),
+          GenerationImage.url(Uri.parse('https://pics.test/cat.webp')),
+        ],
+        privacyPolicy: PrivacyPolicy.cloudAllowed,
+      ),
+    );
+
+    expect(bodies.single['contents'], [
+      {
+        'role': 'user',
+        'parts': [
+          {
+            'inlineData': {'mimeType': 'image/png', 'data': base64Encode(png)},
+          },
+          {
+            'fileData': {
+              'mimeType': 'image/webp',
+              'fileUri': 'https://pics.test/cat.webp',
+            },
+          },
+          {'text': 'What is this?'},
+        ],
+      },
+    ]);
+  });
+
+  test('should fail when a stream ends before the reply is complete', () async {
+    replies.add(
+      _sse([
+        _candidate([
+          {'text': 'Hel'},
+        ], finishReason: null),
+      ]),
+    );
+
+    await expectLater(
+      provider.stream(textRequest()).drain<void>(),
+      throwsA(_code(SeiseiErrorCode.network)),
+    );
   });
 
   test('should request and validate structured output', () async {
@@ -402,7 +458,7 @@ void main() {
 
     test('HTTP 503 is retried', () async {
       provider = build(
-        retry: const GeminiRetryPolicy(initialDelay: Duration.zero),
+        retry: const RetryPolicy(initialDelay: Duration.zero),
       );
       replies
         ..add(_json(error(503, 'UNAVAILABLE'), status: 503))

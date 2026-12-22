@@ -3,8 +3,6 @@ import 'dart:io';
 
 import 'package:seisei/seisei.dart';
 
-import 'package:seisei_apple/src/apple_foundation_models_provider.dart';
-
 /// Encodes an [ObjectSchema] into FoundationModels `GenerationSchema` JSON.
 ///
 /// It covers the shapes verified against FoundationModels JSON encoding:
@@ -50,17 +48,6 @@ final class FoundationModelsSchemaEncoder {
     );
 
     return targetFile.writeAsString(encodeObjectString(schema));
-  }
-
-  /// Metadata for passing [schemaFile] through [AppleFoundationModelsProvider].
-  // ignore: remove_deprecations_in_breaking_versions, removed in 0.4.0.
-  @Deprecated(
-    'Set GenerationRequest.schema instead. Removed in seisei_apple 0.4.0.',
-  )
-  Map<String, Object?> metadataForFile(File schemaFile) {
-    return {
-      AppleFoundationModelsProvider.schemaPathMetadataKey: schemaFile.path,
-    };
   }
 
   Map<String, Object?> _encodeObjectSchema(

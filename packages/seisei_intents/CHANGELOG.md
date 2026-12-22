@@ -3,7 +3,7 @@
 - **Breaking:** wire decoders (`AppActionDefinition.fromJson`,
   `AppEntityQueryInvocation.fromJson`) throw kiso's `DecodeException`, with
   a JSON Pointer to the bad field.
-- **Breaking:** the Dart SDK lower bound is now `3.11.0`, the floor of the
+- **Breaking:** the Dart SDK lower bound is now `3.14.0`, the floor of the
   shared `kiso` package.
 - **Breaking:** `AppActionBridge.toolDefinitions()` and `toolHandlers()` are
   replaced by `tools()`, which returns typed Seisei `Tool`s for
@@ -18,7 +18,7 @@ changes listed under it too.
 
 - Raise the Flutter lower bound to `3.35.0`, the oldest release that ships
   the Dart `3.9` the package needs; CI now tests that minimum.
-  ([#34](https://github.com/devaryakjha/seisei/issues/34))
+  ([#34](https://github.com/karyalabs/seisei/issues/34))
 - **Breaking:** this package is pure Dart again. `SeiseiFlutterIntentsRuntime`
   and the iOS and macOS plugin (`SeiseiFlutterIntentsEngineHost`) move to
   the new `seisei_intents_flutter` package; add it and import
@@ -31,7 +31,7 @@ changes listed under it too.
   an `ArgumentError` for an unknown `mode`.
 - Add `AppActionBridge.toolDefinitions()` and `toolHandlers()`, which turn
   tool-callable app actions into tools and `SeiseiClient.runTools`
-  handlers. ([#25](https://github.com/devaryakjha/seisei/issues/25))
+  handlers. ([#25](https://github.com/karyalabs/seisei/issues/25))
 
 ## 0.2.0-dev.0
 

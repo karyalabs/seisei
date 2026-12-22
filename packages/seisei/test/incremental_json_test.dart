@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:seisei_openai/src/partial_json.dart';
+import 'package:seisei/provider.dart';
 import 'package:test/test.dart';
 
 void main() {

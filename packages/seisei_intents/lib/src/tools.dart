@@ -8,13 +8,15 @@ extension AppActionBridgeTools on AppActionBridge {
   /// [AppActionExposure.toolOnly] or [AppActionExposure.toolAndPlatform].
   ///
   /// Each tool carries its action's [AppActionDefinition.effect], invokes
-  /// the action and returns its [AppActionResult.value].
+  /// the action and returns its [AppActionResult.value]. The tool is named
+  /// after the action's id, with an underscore for each character model APIs
+  /// do not accept, so `notes.create` becomes `notes_create`.
   Future<List<Tool<Map<String, Object?>, Object?>>> tools() async {
     return [
       for (final action in await actions())
         if (action.exposure != AppActionExposure.platformOnly)
           Tool.json(
-            name: action.id,
+            name: _toolName(action.id),
             description: action.description,
             parameters: action.parameters,
             effect: action.effect,
@@ -28,3 +30,6 @@ extension AppActionBridgeTools on AppActionBridge {
     ];
   }
 }
+
+String _toolName(String actionId) =>
+    actionId.replaceAll(RegExp('[^a-zA-Z0-9_-]'), '_');

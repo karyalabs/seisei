@@ -86,7 +86,7 @@ into `GenerationChunk.partialValue` while raw snapshots remain available in
 
 ### Private Cloud Compute
 
-`AppleFoundationModelsMode` has only `system`. Private Cloud Compute is left
+Only the on-device system model is supported. Private Cloud Compute is left
 out of the Dart API until the native bridge can reach it: the public
 FoundationModels SDK has no PCC model type to compile against, and the `fm`
 CLI reaches PCC only from an interactive terminal.
@@ -208,9 +208,6 @@ and optional fields.
 If you want the typed Seisei client layer, add a direct `seisei` dependency in
 the host app and build `AppleFoundationModelsProvider` on top of the native
 backend.
-`AppleFoundationModelsProvider.schemaPathMetadataKey` and
-`FoundationModelsSchemaEncoder.metadataForFile` are deprecated and removed in
-`0.4.0`; set `GenerationRequest.schema` instead.
 
 CI tests use fake backends; `/usr/bin/fm` and local Apple Foundation Models
 are optional validation only.

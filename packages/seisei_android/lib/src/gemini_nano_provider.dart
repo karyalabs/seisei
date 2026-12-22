@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:seisei/provider.dart';
 import 'package:seisei/seisei.dart';
 import 'package:seisei_android/src/backend.dart';
 import 'package:seisei_android/src/json_structured_output.dart';
@@ -55,12 +56,12 @@ final class GeminiNanoProvider implements SeiseiProvider {
   String get id => providerId;
 
   /// Capabilities reported while the model is available.
-  static final Set<ModelCapability> capabilities = {
+  static final Set<ModelCapability> capabilities = Set.unmodifiable({
     ModelCapability.structuredGeneration,
     ModelCapability.streaming,
     ModelCapability.onDeviceInference,
     ModelCapability.seed,
-  };
+  });
 
   /// Reports the model as available only once it is downloaded. Otherwise
   /// the reason is one of the `reason*` constants, so apps and routers can
@@ -106,7 +107,7 @@ final class GeminiNanoProvider implements SeiseiProvider {
   Future<GenerationResponse<T>> generate<T>(
     GenerationRequest<T> request,
   ) async {
-    await _check(request.requiredCapabilities);
+    await checkCanServe(request);
     final abort = GenerationAbort(
       timeout: request.timeout,
       cancellation: request.cancellation,
@@ -130,7 +131,7 @@ final class GeminiNanoProvider implements SeiseiProvider {
         rawValue = parsed;
       }
       return GenerationResponse<T>(
-        value: _decode(request, rawValue),
+        value: request.decodeValue(rawValue),
         providerId: id,
         finishReason: FinishReason.stop,
         rawValue: rawValue,
@@ -140,18 +141,20 @@ final class GeminiNanoProvider implements SeiseiProvider {
     }
   }
 
-  /// Streams text deltas, then one chunk with the decoded value. A
-  /// structured reply is validated at the end, without a retry.
+  /// Streams text deltas, then one chunk with the decoded value.
+  ///
+  /// A structured reply also streams partial values and output ops as the
+  /// JSON is written. It is validated at the end, without a retry.
   @override
   Stream<GenerationChunk<T>> stream<T>(GenerationRequest<T> request) async* {
-    await _check({...request.requiredCapabilities, ModelCapability.streaming});
+    await checkCanServe(request, streaming: true);
     final abort = GenerationAbort(
       timeout: request.timeout,
       cancellation: request.cancellation,
     );
     final schema = request.schema;
     final output = schema == null ? null : JsonStructuredOutput(schema);
-    final text = StringBuffer();
+    final reply = ReplyStream(request, providerId: id);
     StreamIterator<String>? deltas;
     try {
       abort.throwIfAborted();
@@ -159,14 +162,13 @@ final class GeminiNanoProvider implements SeiseiProvider {
         backend.stream(_request(request, output?.preamble(), abort)),
       );
       while (await _guard(deltas.moveNext(), abort)) {
-        final delta = deltas.current;
-        text.write(delta);
-        yield GenerationChunk<T>(providerId: id, delta: delta, rawValue: delta);
+        yield reply.add(deltas.current);
       }
-      final rawValue = output == null ? '$text' : output.parse('$text');
+      final text = reply.text ?? '';
+      final rawValue = output == null ? text : output.parse(text);
       yield GenerationChunk<T>(
         providerId: id,
-        value: _decode(request, rawValue),
+        value: request.decodeValue(rawValue),
         finishReason: FinishReason.stop,
         rawValue: rawValue,
         isDone: true,
@@ -175,23 +177,6 @@ final class GeminiNanoProvider implements SeiseiProvider {
       // Cancelling the subscription stops native inference.
       await deltas?.cancel();
       abort.close();
-    }
-  }
-
-  Future<void> _check(Set<ModelCapability> required) async {
-    final available = await availability();
-    if (!available.isAvailable) {
-      throw SeiseiException(
-        SeiseiErrorCode.providerUnavailable,
-        available.reason ?? 'Gemini Nano is unavailable.',
-      );
-    }
-    final unsupported = required.difference(available.capabilities);
-    if (unsupported.isNotEmpty) {
-      throw UnsupportedCapabilityException(
-        providerId: id,
-        unsupportedCapabilities: unsupported,
-      );
     }
   }
 
@@ -241,29 +226,24 @@ final class GeminiNanoProvider implements SeiseiProvider {
         GeminiNanoException(:final code, :final message) => (code, message),
         _ => ('', '$error'),
       };
-      throw SeiseiException(
-        code == 'CANCELLED'
-            ? SeiseiErrorCode.cancelled
-            // BUSY, quota and background-use failures surface as
-            // unavailable so a router can fall back to another provider.
-            : SeiseiErrorCode.providerUnavailable,
-        'Gemini Nano failed: $code ${message ?? ''}'.trim(),
-        source: error,
-      );
-    }
-  }
-
-  T _decode<T>(GenerationRequest<T> request, Object? rawValue) {
-    try {
-      return request.decode(rawValue);
-    } on SeiseiException {
-      rethrow;
-    } on Object catch (error) {
-      throw SeiseiException(
-        SeiseiErrorCode.decodeFailed,
-        'The response decoder failed: $error',
-        source: error,
-      );
+      final description = 'Gemini Nano failed: $code ${message ?? ''}'.trim();
+      throw switch (code) {
+        'BUSY' => RateLimitedException(description, source: error),
+        'PER_APP_BATTERY_USE_QUOTA_EXCEEDED' => RateLimitedException(
+          description,
+          isQuota: true,
+          source: error,
+        ),
+        _ => SeiseiException(
+          switch (code) {
+            'CANCELLED' => SeiseiErrorCode.cancelled,
+            'REQUEST_TOO_LARGE' => SeiseiErrorCode.contextLengthExceeded,
+            _ => SeiseiErrorCode.providerUnavailable,
+          },
+          description,
+          source: error,
+        ),
+      };
     }
   }
 }

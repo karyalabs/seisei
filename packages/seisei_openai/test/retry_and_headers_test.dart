@@ -80,7 +80,7 @@ void main() {
 
       await expectLater(
         provider(retry: _fastRetry).generate(_request()),
-        throwsSeiseiError(SeiseiErrorCode.providerUnavailable),
+        throwsSeiseiError(SeiseiErrorCode.invalidRequest),
       );
       expect(server.requests, hasLength(1));
     });

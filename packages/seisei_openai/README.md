@@ -1,7 +1,7 @@
 # seisei_openai
 
 OpenAI-compatible chat completions provider for
-[Seisei](https://github.com/devaryakjha/seisei). One provider covers OpenAI,
+[Seisei](https://github.com/karyalabs/seisei). One provider covers OpenAI,
 Azure OpenAI, OpenRouter, Ollama, LM Studio, and any other server that
 implements `POST /chat/completions`. It is pure Dart, so it works on Android,
 web, Windows, Linux, and Apple platforms alike.

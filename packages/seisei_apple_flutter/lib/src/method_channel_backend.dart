@@ -161,9 +161,7 @@ final class MethodChannelAppleFoundationModelsBackend
     return {
       'requestId': requestId,
       'prompt': request.prompt,
-      'mode': request.mode.name,
       if (request.schema case final schema?) 'schema': jsonEncode(schema),
-      'schemaPath': ?request.schemaPath,
       'instructions': ?request.instructions,
       'temperature': ?request.temperature,
       'maximumResponseTokens': ?request.maximumResponseTokens,

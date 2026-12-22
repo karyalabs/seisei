@@ -65,7 +65,7 @@ final class GenerationRequest<T> {
     this.timeout,
     this.cancellation,
   }) : messages = List.unmodifiable(messages),
-       capabilities = capabilities ?? {ModelCapability.structuredGeneration} {
+       capabilities = Set.unmodifiable(capabilities ?? const {}) {
     if (messages.isEmpty) {
       throw ArgumentError.value(messages, 'messages', 'Must not be empty.');
     }
@@ -114,6 +114,51 @@ final class GenerationRequest<T> {
       cancellation: cancellation,
     );
   }
+
+  /// Creates a single-turn request answered in text.
+  ///
+  /// ```dart
+  /// final reply = await client.generate(
+  ///   GenerationRequest.text('Name three uses for a paper clip.'),
+  /// );
+  /// print(reply.value);
+  /// ```
+  static GenerationRequest<String> text(
+    String prompt, {
+    List<GenerationImage> images = const [],
+    String? instructions,
+    GenerationOptions options = const GenerationOptions(),
+    PrivacyPolicy privacyPolicy = PrivacyPolicy.onDevicePreferred,
+    List<ToolDefinition> tools = const [],
+    Map<String, Object?> metadata = const {},
+    Duration? timeout,
+    CancellationToken? cancellation,
+  }) {
+    return GenerationRequest<String>(
+      prompt: prompt,
+      images: images,
+      decode: decodeAsText,
+      instructions: instructions,
+      options: options,
+      privacyPolicy: privacyPolicy,
+      tools: tools,
+      metadata: metadata,
+      timeout: timeout,
+      cancellation: cancellation,
+    );
+  }
+
+  /// A [GenerationDecoder] for free-form text replies. An empty reply reads
+  /// as an empty string.
+  static String decodeAsText(Object? raw) => switch (raw) {
+    final String text => text,
+    null => '',
+    _ => throw SeiseiException(
+      SeiseiErrorCode.decodeFailed,
+      'Expected a text reply.',
+      source: raw,
+    ),
+  };
 
   /// The conversation, oldest message first. Never empty.
   final List<GenerationMessage> messages;
@@ -195,8 +240,8 @@ final class GenerationRequest<T> {
   /// Returns a copy of this request with the given fields replaced.
   ///
   /// [prompt] replaces the text of the last user message and keeps its
-  /// images. Set [clearSchema]
-  /// or [clearInstructions] to remove those fields.
+  /// images. Set [clearSchema] or [clearInstructions] to remove those
+  /// fields.
   GenerationRequest<T> copyWith({
     String? prompt,
     List<GenerationMessage>? messages,

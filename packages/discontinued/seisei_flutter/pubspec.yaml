@@ -1,8 +1,8 @@
 name: seisei_flutter
 description: Structured model output as Flutter widgets for Seisei, through Tagflow native blocks with streaming patches.
 version: 0.3.0-dev.0
-repository: https://github.com/devaryakjha/seisei
-issue_tracker: https://github.com/devaryakjha/seisei/issues
+repository: https://github.com/karyalabs/seisei
+issue_tracker: https://github.com/karyalabs/seisei/issues
 topics:
   - ai
   - flutter

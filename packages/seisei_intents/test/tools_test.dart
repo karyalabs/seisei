@@ -43,7 +43,7 @@ void main() {
         decode: (raw) => raw! as String,
       ),
       tools: tools,
-      approve: ApprovalPolicy.allowAll,
+      approval: ApprovalPolicy.allowAll,
     );
 
     expect(tools.map((tool) => tool.name), ['create_note']);

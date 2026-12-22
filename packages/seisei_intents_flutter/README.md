@@ -15,7 +15,7 @@ flutter pub add seisei_intents:^0.3.0-dev.0 \
 
 ## Runtime bridge
 
-`SeiseiFlutterIntentsRuntime` supplies the Flutter method-channel surface used
+`MethodChannelAppActionBridge` supplies the Flutter method-channel surface used
 when a running Flutter engine should handle native App Intents calls.
 Generated Swift App Intent source still lives in host-owned native targets.
 
@@ -23,7 +23,7 @@ Generated Swift App Intent source still lives in host-owned native targets.
 import 'package:seisei_intents/seisei_intents.dart';
 import 'package:seisei_intents_flutter/seisei_intents_flutter.dart';
 
-final runtime = SeiseiFlutterIntentsRuntime(
+final runtime = MethodChannelAppActionBridge(
   actions: const [
     AppActionDefinition(
       id: 'open_note',

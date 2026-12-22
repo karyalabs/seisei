@@ -24,7 +24,7 @@
   failures throw `SeiseiException` with `decodeFailed` instead of
   `DecodeException`. Streamed chunks carry `outputOps` instead of
   `structuredPatches`.
-- **Breaking:** the Dart SDK lower bound is now `3.11.0`, the floor of the
+- **Breaking:** the Dart SDK lower bound is now `3.14.0`, the floor of the
   shared `kiso` package.
 
 ## 0.3.0-dev.0
@@ -35,38 +35,38 @@ changes listed under it too.
 - Send `GenerationRequest.messages`, `instructions`, `schema` and
   `options` (`temperature`, `max_tokens`, `stop`, `seed`), including
   assistant tool calls and tool results.
-  ([#23](https://github.com/devaryakjha/seisei/issues/23),
-  [#24](https://github.com/devaryakjha/seisei/issues/24))
+  ([#23](https://github.com/karyalabs/seisei/issues/23),
+  [#24](https://github.com/karyalabs/seisei/issues/24))
 - Return tool calls on `GenerationResponse.toolCalls` and the final stream
   chunk. A reply that only calls tools is a `GenerationResponse.toolCalls`
   and no longer passes `null` to the decoder.
-  ([#25](https://github.com/devaryakjha/seisei/issues/25))
+  ([#25](https://github.com/karyalabs/seisei/issues/25))
 - Report `multiTurn`, `stopSequences` and `seed` by default.
 - Deprecate `responseSchemaMetadataKey`, `systemPromptMetadataKey`,
   `toolCallsMetadataKey` and the `responseSchema` and `systemPrompt`
   arguments of `requestMetadata`. They still work in this release and are
   removed in `0.4.0`. `requestOptions` stays for body fields without a typed
   option.
-- Map failures to typed errors ([#27](https://github.com/devaryakjha/seisei/issues/27)): HTTP 401 and 403 are
+- Map failures to typed errors ([#27](https://github.com/karyalabs/seisei/issues/27)): HTTP 401 and 403 are
   `unauthorized`, 429 is a `RateLimitedException` with `Retry-After`, 408
   and 504 are `timeout`, a refusal or an empty content-filter reply is
   `refused`, a structured reply cut off by `max_tokens` is `truncated`, a
   connection lost mid-stream is `providerUnavailable`, and decoder errors
   become `DecodeException`.
 - Honour `GenerationRequest.timeout` and `cancellation` by aborting the HTTP
-  request. Requires `http` 1.5.0 or newer. ([#28](https://github.com/devaryakjha/seisei/issues/28))
+  request. Requires `http` 1.5.0 or newer. ([#28](https://github.com/karyalabs/seisei/issues/28))
 - Report `finishReason` and token `usage` on responses and the final
   chunk.
 - Add `runsOnDevice` for servers on the same device, such as Ollama or LM
   Studio on loopback. The provider then reports `onDeviceInference` and
   serves `onDeviceOnly` and `onDevicePreferred` requests; it asserts that
-  the base URL is a loopback address. ([#29](https://github.com/devaryakjha/seisei/issues/29))
+  the base URL is a loopback address. ([#29](https://github.com/karyalabs/seisei/issues/29))
 - Add `headersProvider`, called before each request, for short-lived tokens
   from your backend, and `OpenAiRetryPolicy` (`retry:`) for rate limits and
   transient server errors. Streams request token usage
   (`stream_options.include_usage`; turn off with `streamUsage: false`). The
   README now shows a backend proxy instead of a key compiled into the app.
-  ([#32](https://github.com/devaryakjha/seisei/issues/32))
+  ([#32](https://github.com/karyalabs/seisei/issues/32))
 
 ## 0.2.0-dev.0
 

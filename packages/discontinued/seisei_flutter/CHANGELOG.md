@@ -14,7 +14,7 @@
 `0.2.0-dev.0` was never published, so this is the first release with the
 changes listed under it too.
 
-- Move onto Tagflow native blocks ([#33](https://github.com/devaryakjha/seisei/issues/33)).
+- Move onto Tagflow native blocks ([#33](https://github.com/karyalabs/seisei/issues/33)).
   `SeiseiNativeBlocks` provides the native block shape as an `ObjectSchema`
   for any provider and turns a reply into a `TagflowDocument` under
   Tagflow's content policy. `SeiseiNativeBlockStream` turns streamed
@@ -28,7 +28,7 @@ changes listed under it too.
   converts stored trees; see the README for the mapping.
 - Raise the Flutter lower bound to `3.35.0`, the oldest release that ships
   the Dart `3.9` the package needs; CI now tests that minimum.
-  ([#34](https://github.com/devaryakjha/seisei/issues/34))
+  ([#34](https://github.com/karyalabs/seisei/issues/34))
 - Move to the shared Seisei package version.
 
 ## 0.2.0-dev.0

@@ -1,7 +1,7 @@
 # seisei_gemini
 
 Google Gemini API provider for
-[Seisei](https://github.com/devaryakjha/seisei). It covers text, structured
+[Seisei](https://github.com/karyalabs/seisei). It covers text, structured
 output, streaming and tool calling with Gemini models. It is pure Dart, so
 it works on every platform Flutter and Dart run on, and pairs with the
 on-device Gemini Nano provider in `seisei_android`.
@@ -22,7 +22,7 @@ Future<void> main() async {
     model: 'gemini-3.8-flash',
     // The user's own key, from your app's settings or secure storage.
     apiKey: const String.fromEnvironment('GEMINI_API_KEY'),
-    retry: const GeminiRetryPolicy(),
+    retry: const RetryPolicy(),
   );
   final client = SeiseiClient(provider: provider);
 
@@ -77,5 +77,5 @@ requests, and tool calls on the final chunk.
   `RateLimitedException` with `retryAfter` from the `RetryInfo` detail,
   timeouts are `timeout`, a `CancellationToken` gives `cancelled`, safety
   finish reasons and blocked prompts are `refused`, and a structured reply
-  cut off by `MAX_TOKENS` is `truncated`. `GeminiRetryPolicy` retries 408,
+  cut off by `MAX_TOKENS` is `truncated`. `RetryPolicy` retries 408,
   429 and 5xx responses.

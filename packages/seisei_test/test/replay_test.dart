@@ -38,7 +38,7 @@ void main() {
     ).run(request, tools: [save]);
     await for (final event in recorded.events) {
       if (event is ApprovalNeeded) {
-        recorded.decide(event.call.id, const Decision.approve());
+        recorded.decide(event.call.id, const ApprovalDecision.approve());
       }
     }
     final saved = RunLog.fromJson(

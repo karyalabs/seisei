@@ -14,10 +14,9 @@ typedef RetrySleep = Future<void> Function(Duration delay);
 /// When to retry a failed request, and how long to wait in between.
 ///
 /// One policy serves every provider: HTTP providers such as
-/// `OpenAiCompatibleProvider` and `AnthropicProvider` take it as `retry:`
-/// and decide per HTTP status, and any other provider gets it through
-/// [RetryingProvider] (`provider.withRetry(policy)`), which decides per
-/// [SeiseiErrorCode] with [retries].
+/// `OpenAiCompatibleProvider` and `AnthropicProvider` take it as `retry:`,
+/// and any other provider gets it through [RetryingProvider]
+/// (`provider.withRetry(policy)`). Both ask [retries] about each failure.
 ///
 /// The wait doubles from [initialDelay] up to [maxDelay], shortened at
 /// random by up to [jitter] so that many clients do not retry in step. A
@@ -54,6 +53,7 @@ final class RetryPolicy {
   static const Set<SeiseiErrorCode> defaultRetryOn = {
     SeiseiErrorCode.rateLimited,
     SeiseiErrorCode.timeout,
+    SeiseiErrorCode.network,
     SeiseiErrorCode.providerUnavailable,
   };
 
@@ -72,8 +72,7 @@ final class RetryPolicy {
   /// second. `Retry-After` hints are not shortened.
   final double jitter;
 
-  /// Codes that [RetryingProvider] retries. HTTP providers decide by status
-  /// instead.
+  /// Codes to retry. Defaults to [defaultRetryOn].
   final Set<SeiseiErrorCode> retryOn;
 
   /// Returns a number in `[0, 1)` for [jitter].
@@ -86,8 +85,10 @@ final class RetryPolicy {
 
   /// Whether [error] is worth another attempt under [retryOn].
   ///
-  /// [SeiseiErrorCode.cancelled] is never retried, even when listed.
+  /// [SeiseiErrorCode.cancelled] is never retried, even when listed, and
+  /// neither is a used-up quota ([RateLimitedException.isQuota]).
   bool retries(SeiseiException error) {
+    if (error is RateLimitedException && error.isQuota) return false;
     return error.code != SeiseiErrorCode.cancelled &&
         retryOn.contains(error.code);
   }
@@ -138,9 +139,8 @@ final class RetryPolicy {
 /// `SeiseiRouter`, so no output is repeated. A failure after that is passed
 /// on to the listener.
 ///
-/// Wrap a provider that has no retry of its own. Providers with a `retry:`
-/// parameter already retry by HTTP status; wrapping them as well multiplies
-/// the attempts.
+/// Wrap a provider that has no retry of its own. Wrapping one that was given
+/// a `retry:` policy as well multiplies the attempts.
 final class RetryingProvider implements SeiseiProvider {
   /// Wraps [inner] with [policy].
   const RetryingProvider(this.inner, this.policy);

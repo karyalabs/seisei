@@ -164,7 +164,7 @@ void main() {
 
     await expectLater(
       provider.generate(structured()),
-      throwsSeiseiError(SeiseiErrorCode.providerUnavailable),
+      throwsSeiseiError(SeiseiErrorCode.network),
     );
   });
 

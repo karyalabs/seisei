@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:seisei/seisei.dart';
 import 'package:seisei_test/seisei_test.dart';
 import 'package:test/test.dart';
@@ -10,6 +12,8 @@ final _weather = Tool<String, String>(
   effect: Effect.read,
   handler: (city) => 'sunny in $city',
 );
+
+final _png = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10]);
 
 const _call = ToolCall(
   id: 'a',
@@ -144,7 +148,13 @@ void main() {
       const [],
       history: [
         const GenerationMessage.system('Rules.'),
-        _user('Weather?'),
+        GenerationMessage.user(
+          'Weather?',
+          images: [
+            GenerationImage.url(Uri.parse('https://pics.test/sky.jpg')),
+            GenerationImage.bytes(_png),
+          ],
+        ),
         const GenerationMessage.assistant(
           text: 'Checking.',
           toolCalls: [_call],

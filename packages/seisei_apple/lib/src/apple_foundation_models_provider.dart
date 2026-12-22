@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:seisei/provider.dart';
 import 'package:seisei/seisei.dart';
-
 import 'package:seisei_apple/src/backend.dart';
 import 'package:seisei_apple/src/foundation_models_schema.dart';
 
@@ -20,25 +20,14 @@ final class AppleFoundationModelsProvider implements SeiseiProvider {
   /// Creates an Apple provider.
   const AppleFoundationModelsProvider({
     required this.backend,
-    this.mode = AppleFoundationModelsMode.system,
+    this.id = 'apple_foundation_models',
   });
-
-  /// Metadata key for a provider-specific JSON schema file path.
-  // ignore: remove_deprecations_in_breaking_versions, removed in 0.4.0.
-  @Deprecated(
-    'Set GenerationRequest.schema instead; the provider passes the schema '
-    'itself. Removed in seisei_apple 0.4.0.',
-  )
-  static const schemaPathMetadataKey = 'seisei.apple.schemaPath';
 
   /// Backend used by this provider.
   final AppleFoundationModelsBackend backend;
 
-  /// Requested Apple model mode.
-  final AppleFoundationModelsMode mode;
-
   @override
-  String get id => 'apple_${mode.name}';
+  final String id;
 
   @override
   Future<ProviderAvailability> availability() async {
@@ -86,7 +75,7 @@ final class AppleFoundationModelsProvider implements SeiseiProvider {
     GenerationRequest<T> request, {
     required String? sessionId,
   }) async {
-    await _check(request);
+    await checkCanServe(request);
     final abort = GenerationAbort(
       timeout: request.timeout,
       cancellation: request.cancellation,
@@ -108,7 +97,7 @@ final class AppleFoundationModelsProvider implements SeiseiProvider {
         throw _seiseiError(error, abort);
       }
       return GenerationResponse<T>(
-        value: _decode(request, rawValue),
+        value: request.decodeValue(rawValue),
         providerId: id,
         finishReason: FinishReason.stop,
         rawValue: rawValue,
@@ -155,6 +144,12 @@ final class AppleFoundationModelsProvider implements SeiseiProvider {
         SeiseiErrorCode.refused,
       _ when has(['decode_failed', 'decodingFailure']) =>
         SeiseiErrorCode.decodeFailed,
+      _
+          when has([
+            'context_window_exceeded',
+            'exceededContextWindowSize',
+          ]) =>
+        SeiseiErrorCode.contextLengthExceeded,
       _ => SeiseiErrorCode.providerUnavailable,
     };
     return SeiseiException(seiseiCode, description, source: error);
@@ -164,7 +159,7 @@ final class AppleFoundationModelsProvider implements SeiseiProvider {
     GenerationRequest<T> request, {
     required String? sessionId,
   }) async* {
-    await _check(request, additionalCapabilities: {ModelCapability.streaming});
+    await checkCanServe(request, streaming: true);
     final abort = GenerationAbort(
       timeout: request.timeout,
       cancellation: request.cancellation,
@@ -217,7 +212,7 @@ final class AppleFoundationModelsProvider implements SeiseiProvider {
             structured: structured,
           ),
           outputOps: outputOps,
-          value: done ? _decode(request, _doneValue(rawValue)) : null,
+          value: done ? request.decodeValue(_doneValue(rawValue)) : null,
           finishReason: done ? FinishReason.stop : null,
           rawValue: rawValue,
           isDone: done,
@@ -244,36 +239,6 @@ final class AppleFoundationModelsProvider implements SeiseiProvider {
     }
   }
 
-  Future<void> _check<T>(
-    GenerationRequest<T> request, {
-    Set<ModelCapability> additionalCapabilities = const {},
-  }) async {
-    final available = await availability();
-    if (!available.isAvailable) {
-      throw SeiseiException(
-        SeiseiErrorCode.providerUnavailable,
-        available.reason ?? 'Apple Foundation Models is unavailable.',
-      );
-    }
-
-    final requiredCapabilities = {
-      ...request.requiredCapabilities,
-      ...additionalCapabilities,
-    };
-    final unsupported = requiredCapabilities.difference(available.capabilities);
-    if (unsupported.isNotEmpty) {
-      throw UnsupportedCapabilityException(
-        providerId: id,
-        unsupportedCapabilities: unsupported,
-      );
-    }
-
-    if (request.privacyPolicy == PrivacyPolicy.onDeviceOnly &&
-        !available.capabilities.contains(ModelCapability.onDeviceInference)) {
-      throw PrivacyPolicyRejectedException(request.privacyPolicy, id);
-    }
-  }
-
   AppleFoundationModelsRequest _backendRequest<T>(
     GenerationRequest<T> request, {
     required String? sessionId,
@@ -288,16 +253,9 @@ final class AppleFoundationModelsProvider implements SeiseiProvider {
     ];
     return AppleFoundationModelsRequest(
       prompt: request.prompt,
-      mode: mode,
       schema: schema == null
           ? null
           : const FoundationModelsSchemaEncoder().encodeObject(schema),
-      schemaPath: schema == null
-          ? request.metadata[
-                // ignore: deprecated_member_use_from_same_package, one-release fallback.
-                AppleFoundationModelsProvider.schemaPathMetadataKey]
-                as String?
-          : null,
       instructions: instructions.isEmpty ? null : instructions.join('\n\n'),
       temperature: request.options.temperature,
       maximumResponseTokens: request.options.maxOutputTokens,
@@ -305,23 +263,6 @@ final class AppleFoundationModelsProvider implements SeiseiProvider {
       abortTrigger: abortTrigger,
       sessionId: sessionId,
     );
-  }
-
-  /// Validates a structured reply against the request schema, then decodes.
-  T _decode<T>(GenerationRequest<T> request, Object? rawValue) {
-    final schema = request.schema;
-    schema?.checkOutput(rawValue);
-    try {
-      return request.decode(rawValue);
-    } on SeiseiException {
-      rethrow;
-    } on Object catch (error) {
-      throw SeiseiException(
-        SeiseiErrorCode.decodeFailed,
-        'The response decoder failed: $error',
-        source: error,
-      );
-    }
   }
 
   bool _isDone(Object? rawValue) {
@@ -362,18 +303,14 @@ final class AppleFoundationModelsProvider implements SeiseiProvider {
     if (done || rawValue is String || !structured) {
       return null;
     }
-    try {
-      return request.decode(rawValue);
-    } on Object {
-      return null;
-    }
+    return request.decodePartial(rawValue);
   }
 
   String _unavailableReason(AppleFoundationModelsAvailability availability) {
-    const modeReason = 'Apple Foundation Models system mode is unavailable.';
+    const unavailable = 'Apple Foundation Models is unavailable.';
     return switch (availability.reason) {
-      null || '' => modeReason,
-      final reason => '$modeReason $reason',
+      null || '' => unavailable,
+      final reason => '$unavailable $reason',
     };
   }
 }

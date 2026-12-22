@@ -24,29 +24,6 @@ void main() {
     expect(availability.capabilities, contains(ModelCapability.streaming));
   });
 
-  test('forwards schema path metadata for schema-backed generation', () async {
-    final backend = _FakeAppleBackend(
-      availabilityResult: const AppleFoundationModelsAvailability(
-        systemAvailable: true,
-      ),
-    );
-    final provider = AppleFoundationModelsProvider(backend: backend);
-
-    await provider.generate(
-      GenerationRequest<String>(
-        prompt: 'Reply as JSON.',
-        metadata: {
-          // ignore: deprecated_member_use_from_same_package, fallback test.
-          AppleFoundationModelsProvider.schemaPathMetadataKey:
-              '/tmp/seisei_schema.json',
-        },
-        decode: (rawValue) => rawValue! as String,
-      ),
-    );
-
-    expect(backend.requests.single.schemaPath, '/tmp/seisei_schema.json');
-  });
-
   test('should pass the request schema to the backend', () async {
     final backend = _FakeAppleBackend(
       availabilityResult: const AppleFoundationModelsAvailability(
@@ -70,7 +47,6 @@ void main() {
       request.schema,
       const FoundationModelsSchemaEncoder().encodeObject(_titleSchema),
     );
-    expect(request.schemaPath, isNull);
     expect(request.isStructured, isTrue);
   });
 
@@ -422,7 +398,7 @@ void main() {
     });
   });
 
-  test('writes FoundationModels schema files and provider metadata', () async {
+  test('writes FoundationModels schema files', () async {
     final directory = await Directory.systemTemp.createTemp(
       'seisei_afm_schema_test_',
     );
@@ -441,11 +417,6 @@ void main() {
 
     expect(file.path, endsWith('/draft.json'));
     expect(await file.readAsString(), contains('"title": "Draft"'));
-    // ignore: deprecated_member_use_from_same_package, kept until 0.4.0.
-    expect(encoder.metadataForFile(file), {
-      // ignore: deprecated_member_use_from_same_package, kept until 0.4.0.
-      AppleFoundationModelsProvider.schemaPathMetadataKey: file.path,
-    });
   });
 
   test('rejects dotted field paths in favor of nested object fields', () {
@@ -633,8 +604,6 @@ void main() {
     final response = await backend.respond(
       const AppleFoundationModelsRequest(
         prompt: 'Reply with exactly: seisei-ok',
-        mode: AppleFoundationModelsMode.system,
-        schemaPath: '/tmp/schema.json',
       ),
     );
 
@@ -642,8 +611,6 @@ void main() {
     expect(calls.single, [
       'respond',
       '--no-stream',
-      '--schema',
-      '/tmp/schema.json',
       'Reply with exactly: seisei-ok',
     ]);
   });
@@ -664,7 +631,6 @@ void main() {
       await backend.respond(
         const AppleFoundationModelsRequest(
           prompt: 'Reply as JSON.',
-          mode: AppleFoundationModelsMode.system,
           schema: {'title': 'Titled'},
         ),
       );

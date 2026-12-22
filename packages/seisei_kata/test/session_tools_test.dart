@@ -65,7 +65,7 @@ void main() {
         decode: (raw) => '$raw',
       ),
       tools: session.tools(),
-      approve: ApprovalPolicy.allowAll,
+      approval: ApprovalPolicy.allowAll,
     );
     await run.result;
 

@@ -174,7 +174,7 @@ dart run seisei_intents:generate_apple_intents \
 
 ## Flutter runtime bridge
 
-The Flutter method-channel runtime (`SeiseiFlutterIntentsRuntime`) and the
+The Flutter method-channel runtime (`MethodChannelAppActionBridge`) and the
 iOS and macOS plugin with `SeiseiFlutterIntentsEngineHost` live in
 [`seisei_intents_flutter`](../seisei_intents_flutter/README.md), so this
 package stays pure Dart.

@@ -89,6 +89,7 @@ const publishedPackagePaths = [
   'seisei_apple_flutter',
   'seisei_intents',
   'seisei_intents_flutter',
+  'seisei_http',
   'seisei_openai',
   'seisei_anthropic',
   'seisei_gemini',

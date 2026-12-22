@@ -19,6 +19,7 @@ Future<void> main(List<String> args) async {
     _Check(root, ['dart', 'run', 'tool/check_readme_snippets.dart']),
     _Check('$root/packages/seisei', ['dart', 'test']),
     _Check('$root/packages/seisei_test', ['dart', 'test']),
+    _Check('$root/packages/seisei_http', ['dart', 'test']),
     _Check('$root/packages/seisei_openai', ['dart', 'test']),
     _Check('$root/packages/seisei_anthropic', ['dart', 'test']),
     _Check('$root/packages/seisei_gemini', ['dart', 'test']),

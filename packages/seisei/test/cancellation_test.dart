@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:seisei/provider.dart';
 import 'package:seisei/seisei.dart';
 import 'package:test/test.dart';
 

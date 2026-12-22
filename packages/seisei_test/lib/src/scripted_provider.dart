@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:seisei/provider.dart';
 import 'package:seisei/seisei.dart';
 
 /// One scripted reply of a [ScriptedProvider].
@@ -117,7 +118,7 @@ final class ScriptedProvider implements SeiseiProvider {
       );
     }
     return GenerationResponse<T>(
-      value: request.decode(reply.rawValue),
+      value: request.decodeValue(reply.rawValue),
       providerId: id,
       rawValue: reply.rawValue,
     );
@@ -133,7 +134,9 @@ final class ScriptedProvider implements SeiseiProvider {
     if (reply.hangs) await _hang(request);
     yield GenerationChunk<T>(
       providerId: id,
-      value: reply.toolCalls.isEmpty ? request.decode(reply.rawValue) : null,
+      value: reply.toolCalls.isEmpty
+          ? request.decodeValue(reply.rawValue)
+          : null,
       toolCalls: reply.toolCalls,
       rawValue: reply.rawValue,
       isDone: true,

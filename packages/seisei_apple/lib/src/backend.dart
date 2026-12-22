@@ -6,10 +6,10 @@ abstract interface class AppleFoundationModelsBackend {
   /// Returns availability of the system model.
   Future<AppleFoundationModelsAvailability> availability();
 
-  /// Generates a response with the selected Apple mode.
+  /// Generates a response with the on-device model.
   Future<Object?> respond(AppleFoundationModelsRequest request);
 
-  /// Streams response chunks with the selected Apple mode.
+  /// Streams response chunks from the on-device model.
   Stream<Object?> stream(AppleFoundationModelsRequest request);
 
   /// Drops the native session named [sessionId], kept for requests that set
@@ -18,24 +18,12 @@ abstract interface class AppleFoundationModelsBackend {
   Future<void> closeSession(String sessionId);
 }
 
-/// Apple model mode.
-///
-/// Only the on-device system model is supported. Private Cloud Compute is
-/// left out until the native bridge can reach it through a public
-/// FoundationModels API.
-enum AppleFoundationModelsMode {
-  /// On-device system model.
-  system,
-}
-
 /// Backend request.
 final class AppleFoundationModelsRequest {
   /// Creates a backend request.
   const AppleFoundationModelsRequest({
     required this.prompt,
-    required this.mode,
     this.schema,
-    this.schemaPath,
     this.instructions,
     this.temperature,
     this.maximumResponseTokens,
@@ -47,19 +35,12 @@ final class AppleFoundationModelsRequest {
   /// Prompt text.
   final String prompt;
 
-  /// Apple model mode.
-  final AppleFoundationModelsMode mode;
-
   /// FoundationModels generation schema for a structured reply, as written
   /// by [FoundationModelsSchemaEncoder.encodeObject].
   final Map<String, Object?>? schema;
 
-  /// Path to a schema file, set only by the deprecated
-  /// `AppleFoundationModelsProvider.schemaPathMetadataKey`. Prefer [schema].
-  final String? schemaPath;
-
-  /// Whether the reply is structured, from [schema] or [schemaPath].
-  bool get isStructured => schema != null || schemaPath != null;
+  /// Whether the reply is structured, from [schema].
+  bool get isStructured => schema != null;
 
   /// System instructions for the session.
   final String? instructions;

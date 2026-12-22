@@ -1,8 +1,8 @@
 name: seisei_generator
 description: build_runner generator that derives Seisei ObjectSchema definitions and typed decoders from annotated Dart classes.
 version: 0.3.0-dev.0
-repository: https://github.com/devaryakjha/seisei
-issue_tracker: https://github.com/devaryakjha/seisei/issues
+repository: https://github.com/karyalabs/seisei
+issue_tracker: https://github.com/karyalabs/seisei/issues
 topics:
   - ai
   - codegen

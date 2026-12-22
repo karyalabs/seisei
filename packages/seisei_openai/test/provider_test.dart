@@ -146,9 +146,12 @@ void main() {
       await custom.generate(
         _textRequest(
           instructions: 'Be brief.',
-          metadata: OpenAiCompatibleProvider.requestMetadata(
-            requestOptions: {'temperature': 0, 'model': 'ignored'},
-          ),
+          metadata: {
+            OpenAiCompatibleProvider.requestOptionsMetadataKey: {
+              'temperature': 0,
+              'model': 'ignored',
+            },
+          },
         ),
       );
 
@@ -241,7 +244,7 @@ void main() {
 
       final response = await provider.generate(_draftRequest());
 
-      expect(response.value, {'title': 'Hi', 'tags': null});
+      expect(response.value, {'title': 'Hi'});
       final format =
           server.requests.single.body['response_format']!
               as Map<String, Object?>;
@@ -338,9 +341,6 @@ void main() {
       ]);
       expect(response.hasValue, isFalse);
       final calls = response.toolCalls;
-      // ignore: deprecated_member_use_from_same_package, kept until 0.4.0.
-      const toolCallsKey = OpenAiCompatibleProvider.toolCallsMetadataKey;
-      expect(response.metadata[toolCallsKey], calls);
       expect(calls.single.id, 'call_1');
       expect(calls.single.name, 'lookup_weather');
       expect(calls.single.arguments, {'city': 'Pune'});
@@ -408,32 +408,6 @@ void main() {
       expect(body['seed'], 7);
     });
 
-    test('should still read the deprecated metadata keys', () async {
-      server.enqueue(JsonReply(completionBody(content: '{"title":"T"}')));
-
-      final response = await provider.generate(
-        GenerationRequest<Map<String, Object?>>(
-          prompt: 'Draft',
-          decode: (raw) => Map<String, Object?>.from(raw! as Map),
-          privacyPolicy: PrivacyPolicy.cloudAllowed,
-          metadata: OpenAiCompatibleProvider.requestMetadata(
-            // ignore: deprecated_member_use_from_same_package, fallback test.
-            responseSchema: _draftSchema,
-            // ignore: deprecated_member_use_from_same_package, fallback test.
-            systemPrompt: 'Old',
-          ),
-        ),
-      );
-
-      final body = server.requests.single.body;
-      expect((body['messages']! as List).first, {
-        'role': 'system',
-        'content': 'Old',
-      });
-      expect(body['response_format'], isNotNull);
-      expect(response.value, {'title': 'T'});
-    });
-
     test('should reject tools when tool calling is not supported', () async {
       final noTools = OpenAiCompatibleProvider(
         model: 'm',
@@ -484,7 +458,7 @@ void main() {
       );
     });
 
-    test('should report unreachable servers as provider unavailable', () async {
+    test('should report unreachable servers as a network failure', () async {
       final baseUrl = server.baseUrl;
       await server.close();
       final offline = OpenAiCompatibleProvider(model: 'm', baseUrl: baseUrl);
@@ -496,7 +470,7 @@ void main() {
           isA<SeiseiException>().having(
             (error) => error.code,
             'code',
-            SeiseiErrorCode.providerUnavailable,
+            SeiseiErrorCode.network,
           ),
         ),
       );

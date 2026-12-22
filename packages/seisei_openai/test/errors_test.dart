@@ -41,6 +41,7 @@ void main() {
 
   group('HTTP status', () {
     for (final (status, code) in [
+      (400, SeiseiErrorCode.invalidRequest),
       (401, SeiseiErrorCode.unauthorized),
       (403, SeiseiErrorCode.unauthorized),
       (408, SeiseiErrorCode.timeout),
@@ -54,15 +55,29 @@ void main() {
           throwsSeiseiError(code),
         );
       });
-
-      test('should map $status to ${code.name} when streaming', () async {
-        server.enqueue(JsonReply(const {}, statusCode: status));
-        await expectLater(
-          provider.stream(_request()).drain<void>(),
-          throwsSeiseiError(code),
-        );
-      });
     }
+
+    test('should tell a used-up quota and a long prompt apart', () async {
+      for (final (code, matcher) in [
+        (
+          'insufficient_quota',
+          isA<RateLimitedException>()
+              .having((error) => error.isQuota, 'isQuota', isTrue)
+              .having((error) => error.isRetryable, 'isRetryable', isFalse),
+        ),
+        (
+          'context_length_exceeded',
+          isSeiseiError(SeiseiErrorCode.contextLengthExceeded),
+        ),
+      ]) {
+        server.enqueue(
+          JsonReply({
+            'error': {'code': code, 'message': 'No.'},
+          }, statusCode: code == 'insufficient_quota' ? 429 : 400),
+        );
+        await expectLater(provider.generate(_request()), throwsA(matcher));
+      }
+    });
 
     test('should map 429 to a rate limit with Retry-After', () async {
       server.enqueue(
@@ -200,12 +215,12 @@ void main() {
     expect(server.requests, isEmpty);
   });
 
-  test('should map a dropped stream to provider unavailable', () async {
+  test('should map a dropped stream to a network failure', () async {
     server.enqueue(DroppedSseReply([chunkBody(content: 'Hel')]));
 
     await expectLater(
       provider.stream(_request()).drain<void>(),
-      throwsSeiseiError(SeiseiErrorCode.providerUnavailable),
+      throwsSeiseiError(SeiseiErrorCode.network),
     );
   });
 

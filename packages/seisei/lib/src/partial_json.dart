@@ -71,9 +71,9 @@ final class PartialJsonParser {
     }
     if (space) return;
     if (_stack.isEmpty) {
-      if (_root != null || (c != '{' && c != '[')) {
-        throw const FormatException();
-      }
+      // Text after the value, such as a closing code fence, adds nothing.
+      if (_root != null) return;
+      if (c != '{' && c != '[') throw const FormatException();
       _stack.add(_Frame(c));
       return;
     }

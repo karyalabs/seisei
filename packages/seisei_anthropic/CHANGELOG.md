@@ -11,7 +11,7 @@
   replies, tool input and decoder failures throw `SeiseiException` with
   `decodeFailed`, and streamed chunks carry `outputOps` instead of
   `structuredPatches`.
-- **Breaking:** the Dart SDK lower bound is now `3.11.0`, the floor of the
+- **Breaking:** the Dart SDK lower bound is now `3.14.0`, the floor of the
   shared `kiso` package.
 
 ## 0.3.0-dev.0

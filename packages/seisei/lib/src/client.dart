@@ -28,6 +28,28 @@ final class SeiseiClient {
     return provider.stream(request);
   }
 
+  /// Answers [prompt] in text.
+  ///
+  /// A shortcut for [generate] with [GenerationRequest.text]. Use [stream]
+  /// to show the answer as it is written, or `Conversation` for a chat.
+  Future<GenerationResponse<String>> generateText(
+    String prompt, {
+    List<GenerationImage> images = const [],
+    String? instructions,
+    GenerationOptions options = const GenerationOptions(),
+    PrivacyPolicy privacyPolicy = PrivacyPolicy.onDevicePreferred,
+  }) {
+    return generate(
+      GenerationRequest.text(
+        prompt,
+        images: images,
+        instructions: instructions,
+        options: options,
+        privacyPolicy: privacyPolicy,
+      ),
+    );
+  }
+
   /// Generates a value that matches [schema], decoded with [fromJson].
   ///
   /// A shortcut for [generate] with [GenerationRequest.structured].
@@ -35,6 +57,7 @@ final class SeiseiClient {
     required String prompt,
     required ObjectSchema schema,
     required T Function(Map<String, Object?> json) fromJson,
+    List<GenerationImage> images = const [],
     String? instructions,
     GenerationOptions options = const GenerationOptions(),
     PrivacyPolicy privacyPolicy = PrivacyPolicy.onDevicePreferred,
@@ -42,6 +65,7 @@ final class SeiseiClient {
     return generate(
       GenerationRequest<T>.structured(
         prompt: prompt,
+        images: images,
         schema: schema,
         fromJson: fromJson,
         instructions: instructions,
@@ -54,20 +78,20 @@ final class SeiseiClient {
   /// Starts a [Run]: generates, runs the [tools] the model calls, and sends
   /// their results back until the model answers without calling a tool.
   ///
-  /// Calls to tools whose effect [approve] asks about wait for
+  /// Calls to tools whose effect [approval] asks about wait for
   /// [Run.decide]. A run still calling tools after [maxSteps] generations
   /// fails with [SeiseiErrorCode.toolStepLimitExceeded].
   Run<T> run<T>(
     GenerationRequest<T> request, {
     List<Tool<Object?, Object?>> tools = const [],
-    ApprovalPolicy approve = ApprovalPolicy.standard,
+    ApprovalPolicy approval = ApprovalPolicy.standard,
     int maxSteps = 8,
   }) {
     return Run<T>(
       provider: provider,
       request: request,
       tools: tools,
-      approve: approve,
+      approval: approval,
       maxSteps: maxSteps,
     );
   }

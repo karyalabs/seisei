@@ -1,8 +1,8 @@
 # Portable requests, tool calling and streaming routing
 
 **Status:** implemented in `0.3.0-dev.0`
-([#23](https://github.com/devaryakjha/seisei/issues/23) to
-[#26](https://github.com/devaryakjha/seisei/issues/26)).
+([#23](https://github.com/karyalabs/seisei/issues/23) to
+[#26](https://github.com/karyalabs/seisei/issues/26)).
 
 ## Goal
 
@@ -43,7 +43,7 @@ limit are best effort and need no capability.
   final chunk.
 - Results go back as `GenerationMessage.toolResult(ToolResult(...))`, after
   an `assistant` message that repeats the calls.
-- `SeiseiClient.run(request, tools:, approve:, maxSteps:)` runs the loop as
+- `SeiseiClient.run(request, tools:, approval:, maxSteps:)` runs the loop as
   a `Run`. See [runs.md](runs.md).
 - `seisei_intents` turns tool-callable app actions into typed `Tool`s with `AppActionBridge.tools()`; each carries the action's
   `effect`.

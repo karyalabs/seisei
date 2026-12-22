@@ -1,12 +1,27 @@
 import 'package:seisei/src/capability.dart';
+import 'package:seisei/src/retry.dart';
 
 /// Stable error codes suitable for tests and diagnostics.
 enum SeiseiErrorCode {
   /// The provider does not support a capability the request requires.
   unsupportedCapability,
 
-  /// The provider, or every provider a router tried, is unavailable.
+  /// The provider cannot serve requests now: its model is missing or still
+  /// downloading, or its service is failing.
   providerUnavailable,
+
+  /// The provider's service could not be reached. The device may be
+  /// offline, or a local server may not be running.
+  network,
+
+  /// The provider rejected the request itself, for example for an unknown
+  /// model name or an option it does not accept. Sending it again fails the
+  /// same way.
+  invalidRequest,
+
+  /// The messages, instructions and tools are longer than the model can
+  /// read at once. Send less, or use a model with a larger context.
+  contextLengthExceeded,
 
   /// The privacy policy rejected every candidate provider.
   privacyPolicyRejected,
@@ -39,6 +54,10 @@ enum SeiseiErrorCode {
 
   /// The request was cancelled through its `CancellationToken`.
   cancelled,
+
+  /// A failure the provider did not explain, such as a bug in a provider.
+  /// See [SeiseiException.source].
+  unknown,
 }
 
 /// Base exception for Seisei failures.
@@ -54,6 +73,13 @@ base class SeiseiException implements Exception {
 
   /// Raw failing value or underlying error.
   final Object? source;
+
+  /// Whether the same request may succeed later without a change: a rate
+  /// limit, a timeout, no connection or an unavailable provider.
+  ///
+  /// `RetryPolicy` retries these by default. An app can use it to decide
+  /// between a "Try again" button and asking the user to change something.
+  bool get isRetryable => RetryPolicy.defaultRetryOn.contains(code);
 
   @override
   String toString() => 'SeiseiException($code): $message';
@@ -83,14 +109,25 @@ final class PrivacyPolicyRejectedException extends SeiseiException {
   ///
   /// [message] overrides the default explanation, for example to say why a
   /// router refused to fall back to a cloud provider.
-  const PrivacyPolicyRejectedException(
+  PrivacyPolicyRejectedException(
     this.policy,
     this.providerId, {
     String? message,
   }) : super(
          SeiseiErrorCode.privacyPolicyRejected,
-         message ?? 'Provider cannot satisfy the requested privacy policy.',
+         message ?? _explain(policy, providerId),
        );
+
+  static String _explain(PrivacyPolicy policy, String providerId) {
+    return switch (policy) {
+      PrivacyPolicy.onDeviceOnly =>
+        'The request must stay on device and "$providerId" runs in the cloud.',
+      _ =>
+        '"$providerId" runs in the cloud and the request does not allow '
+            'that. Set privacyPolicy: PrivacyPolicy.cloudAllowed, or put the '
+            'provider behind a SeiseiRouter with allowCloudFallback: true.',
+    };
+  }
 
   /// Rejected policy.
   final PrivacyPolicy policy;
@@ -105,9 +142,20 @@ final class RateLimitedException extends SeiseiException {
   const RateLimitedException(
     String message, {
     this.retryAfter,
+    this.isQuota = false,
     super.source,
   }) : super(SeiseiErrorCode.rateLimited, message);
 
   /// How long the provider asked the app to wait, when it said.
   final Duration? retryAfter;
+
+  /// Whether an allowance is used up, such as a plan's share, a daily quota
+  /// or prepaid credit, rather than requests coming too fast.
+  ///
+  /// Retrying a moment later does not help, so `RetryPolicy` never does.
+  /// Tell the user, or let a `SeiseiRouter` use another provider.
+  final bool isQuota;
+
+  @override
+  bool get isRetryable => !isQuota && super.isRetryable;
 }

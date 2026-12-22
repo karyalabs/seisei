@@ -75,5 +75,5 @@ out of the request.
 | schema reply cut off by `MAX_TOKENS` | `truncated` |
 | anything else | `providerUnavailable` |
 
-`GeminiRetryPolicy` retries 408, 429, 500, 502, 503, 504 and connection
+`RetryPolicy` retries 408, 429, 500, 502, 503, 504 and connection
 failures before the first byte.

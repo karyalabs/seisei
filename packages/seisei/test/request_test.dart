@@ -13,17 +13,12 @@ const _schema = ObjectSchema(
 void main() {
   group('GenerationRequest', () {
     test('should hold a single user message for a prompt', () {
-      final request = GenerationRequest<String>(
-        prompt: 'Hello',
-        decode: (raw) => raw! as String,
-      );
+      final request = GenerationRequest.text('Hello');
 
       expect(request.messages, [const GenerationMessage.user('Hello')]);
       expect(request.prompt, 'Hello');
       expect(request.isMultiTurn, isFalse);
-      expect(request.requiredCapabilities, {
-        ModelCapability.structuredGeneration,
-      });
+      expect(request.requiredCapabilities, isEmpty);
     });
 
     test('should reject an empty conversation', () {

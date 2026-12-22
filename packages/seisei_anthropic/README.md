@@ -1,7 +1,7 @@
 # seisei_anthropic
 
 Anthropic Messages API provider for
-[Seisei](https://github.com/devaryakjha/seisei). It covers text, structured
+[Seisei](https://github.com/karyalabs/seisei). It covers text, structured
 output, streaming and tool calling with Claude models. It is pure Dart, so it
 works on every platform Flutter and Dart run on.
 

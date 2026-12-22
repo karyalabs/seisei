@@ -4,7 +4,7 @@
 
 Let apps describe structured output once, as a Dart class, and get both the
 kiso `ObjectSchema` and a typed decoder. Tracks
-[#5](https://github.com/devaryakjha/seisei/issues/5).
+[#5](https://github.com/karyalabs/seisei/issues/5).
 
 ## Packages
 

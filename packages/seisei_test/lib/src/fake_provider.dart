@@ -1,3 +1,4 @@
+import 'package:seisei/provider.dart';
 import 'package:seisei/seisei.dart';
 
 /// Deterministic fake provider for tests and examples.
@@ -46,7 +47,7 @@ final class FakeProvider implements SeiseiProvider {
     _checkCapabilities(request);
 
     return GenerationResponse<T>(
-      value: request.decode(rawValue),
+      value: request.decodeValue(rawValue),
       providerId: id,
       rawValue: rawValue,
     );
@@ -70,7 +71,7 @@ final class FakeProvider implements SeiseiProvider {
 
     yield GenerationChunk<T>(
       providerId: id,
-      value: request.decode(rawValue),
+      value: request.decodeValue(rawValue),
       rawValue: rawValue,
       isDone: true,
     );

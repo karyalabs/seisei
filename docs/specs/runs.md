@@ -9,7 +9,7 @@ call mid-run, stop it, or replay it in a test, and tools were untyped maps.
 
 ## Shape
 
-- `SeiseiClient.run(request, tools:, approve:, maxSteps:)` returns a
+- `SeiseiClient.run(request, tools:, approval:, maxSteps:)` returns a
   `Run<T>` that starts at once. `run.events` replays every event so far to
   each listener, then follows live events until `RunFinished` or
   `RunFailed`. `run.result` is the decoded answer.

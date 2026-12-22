@@ -1,8 +1,8 @@
 name: seisei_android
 description: Android on-device provider for Seisei, backed by Gemini Nano through the ML Kit GenAI Prompt API. Pure Dart; pair it with seisei_android_flutter.
 version: 0.3.0-dev.0
-repository: https://github.com/devaryakjha/seisei
-issue_tracker: https://github.com/devaryakjha/seisei/issues
+repository: https://github.com/karyalabs/seisei
+issue_tracker: https://github.com/karyalabs/seisei/issues
 topics:
   - ai
   - android

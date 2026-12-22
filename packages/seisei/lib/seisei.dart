@@ -31,7 +31,7 @@ export 'package:kiso/kiso.dart'
         applyValueOps,
         diffJson;
 
-export 'src/cancellation.dart';
+export 'src/cancellation.dart' show CancellationToken;
 export 'src/capability.dart';
 export 'src/client.dart';
 export 'src/conversation.dart';

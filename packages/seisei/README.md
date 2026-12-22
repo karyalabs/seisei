@@ -146,7 +146,7 @@ await for (final event in run.events) {
     case TextDelta(:final text):
       stdout.write(text);
     case ApprovalNeeded(:final call):
-      run.decide(call.id, const Decision.approve());
+      run.decide(call.id, const ApprovalDecision.approve());
     default:
   }
 }
