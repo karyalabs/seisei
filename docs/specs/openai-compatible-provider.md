@@ -116,10 +116,11 @@ tools, the response has no value and the decoder does not run.
 | Failure | Error |
 | --- | --- |
 | Unreachable server, or a connection lost during the reply | `network` |
-| 401, 402, 403, `invalid_api_key`, `token_expired`, or a failing `headersProvider` | `unauthorized` |
+| 401, 402, 403 (so also a missing key), `invalid_api_key`, `token_expired`, or a failing `headersProvider` | `unauthorized` |
 | 429, `rate_limit_exceeded` | `rateLimited`, with `Retry-After` |
 | `insufficient_quota`, or the ChatGPT plan limit | `rateLimited` with `isQuota` |
-| `context_length_exceeded` | `contextLengthExceeded` |
+| `context_length_exceeded`, llama.cpp's `exceed_context_size_error` | `contextLengthExceeded` |
+| a safety policy: `content_filter` (Azure), `content_policy_violation`, `image_content_policy_violation`, `cyber_policy`, `bio_policy`, `misalignment_policy_violation` | `refused` |
 | any other 4xx | `invalidRequest` |
 | 408, 504 | `timeout` |
 | any other status, or an error without one | `providerUnavailable` |
@@ -127,9 +128,10 @@ tools, the response has no value and the decoder does not run.
 | a structured reply cut off by the output limit | `truncated` |
 | malformed response JSON, structured reply or tool arguments | `decodeFailed` |
 
-The API's error code wins over the status. The `source` is an
-`OpenAiApiError` when the server sent an error. `SeiseiRouter` falls back on
-all of these except `refused`.
+The API's error code wins over the status. When `code` is a number, as in
+llama.cpp and OpenRouter, it only repeats the status, so `type` is read instead.
+The `source` is an `OpenAiApiError` when the server sent an error.
+`SeiseiRouter` falls back on all of these except `refused`.
 
 ## Validation
 

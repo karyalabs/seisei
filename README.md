@@ -51,6 +51,7 @@ What you get:
 
 ## Quick links
 
+- [Install from git](#install-from-git)
 - [Getting started and the core API](packages/seisei/README.md)
 - [Migrating to 1.0](docs/migrating-to-1.0.md)
 - [Chat example](examples/chat/README.md): streaming Markdown, structured
@@ -90,7 +91,8 @@ version.
 Packages ending in `_flutter` are plugins. The other Dart packages are pure
 Dart, so they also work in command-line tools and on servers.
 
-`seisei_schema`, `seisei_router`, `seisei_flutter_intents` and `seisei_ui` are
+`seisei_schema`, `seisei_router`, `seisei_flutter_intents`, `seisei_ui` and
+[`seisei_flutter`](packages/discontinued/seisei_flutter/README.md) are
 discontinued. The [migration guide](docs/migrating-to-1.0.md) says what
 replaced them.
 
@@ -99,6 +101,57 @@ replaced them.
 Seisei is on its way to 1.0 and is not stable yet. pub.dev still has the
 older `0.1.0-dev` packages; the API described here is on the `rebuild` branch.
 It needs Dart 3.14 or Flutter 3.50.
+
+### Install from git
+
+Until 1.0 is published, `dart pub add` cannot find these versions. Copy this
+into your `pubspec.yaml` instead, and swap `seisei_openai` for the provider
+you want:
+
+```yaml
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  seisei: any
+  seisei_openai: any
+
+dev_dependencies:
+  seisei_test: any
+  test: any
+
+# The packages ask for one another by version, so each one is listed here.
+dependency_overrides:
+  seisei:
+    git:
+      url: https://github.com/karyalabs/seisei.git
+      ref: rebuild
+      path: packages/seisei
+  seisei_openai:
+    git:
+      url: https://github.com/karyalabs/seisei.git
+      ref: rebuild
+      path: packages/seisei_openai
+  seisei_test:
+    git:
+      url: https://github.com/karyalabs/seisei.git
+      ref: rebuild
+      path: packages/seisei_test
+```
+
+Every other package works the same way: an `any` dependency and an override
+with its folder under `packages/`. Add the ones a package builds on too:
+
+| Package | Also add |
+| --- | --- |
+| `seisei_apple_flutter` | `seisei_apple` |
+| `seisei_android_flutter` | `seisei_android` |
+| `seisei_intents_flutter` | `seisei_intents` |
+| `seisei_chatgpt` | `seisei_openai` |
+| `seisei_tagflow`, to render its documents | `tagflow` and `tagflow_flutter`, from `https://github.com/karyalabs/tagflow.git` |
+
+`dart pub upgrade` picks up new commits. Put a commit hash in `ref:` to stay
+on one.
 
 ## Development
 

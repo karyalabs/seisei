@@ -1,5 +1,16 @@
 ## Unreleased
 
+- **Breaking:** `FakeProvider` and `ScriptedProvider` refuse what a real provider
+  refuses: any request while unavailable, `stream` without the `streaming`
+  capability, and, without `onDeviceInference`, a request that may not leave the
+  device. `ScriptedProvider` has `onDeviceInference` by default.
+- `ScriptedReply.value` and `ScriptedReply.toolCalls` take the token `usage` to
+  report.
+- `ReplayProvider` and `replayRun` reproduce a run that failed or was cancelled,
+  and answer repeated call ids in the recorded order. `ReplayProvider.generate`
+  keeps the finish reason and usage.
+- `testProviderErrorConformance` now fails when a router does fall back after a
+  cancellation.
 - **Breaking:** `FakeProvider` and `ScriptedProvider` check scripted values
   against the request's `schema`, as real providers do, and report a decoder
   that throws as `decodeFailed`.

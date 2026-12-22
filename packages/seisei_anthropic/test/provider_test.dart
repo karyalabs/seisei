@@ -31,9 +31,17 @@ void main() {
   test('should generate text and send the Messages API shape', () async {
     server.enqueue(
       FakeReply.json(
-        messageBody([
-          {'type': 'text', 'text': 'Hi there'},
-        ]),
+        {
+          ...messageBody([
+            {'type': 'text', 'text': 'Hi there'},
+          ]),
+          'usage': {
+            'input_tokens': 3,
+            'cache_creation_input_tokens': 10,
+            'cache_read_input_tokens': 100,
+            'output_tokens': 5,
+          },
+        },
       ),
     );
 
@@ -48,7 +56,8 @@ void main() {
 
     expect(response.value, 'Hi there');
     expect(response.finishReason, FinishReason.stop);
-    expect(response.usage?.totalTokens, 8);
+    expect(response.usage?.inputTokens, 113);
+    expect(response.usage?.outputTokens, 5);
     final request = server.requests.single;
     expect(request.headers.value('x-api-key'), 'sk-ant-test');
     expect(
@@ -397,6 +406,25 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('should report a missing API key as unauthorized', () async {
+    final provider = AnthropicProvider(model: 'claude-sonnet-5-5', apiKey: ' ');
+    final request = GenerationRequest.text(
+      'Hi',
+      privacyPolicy: PrivacyPolicy.cloudAllowed,
+    );
+    final unauthorized = throwsA(
+      isA<SeiseiException>().having(
+        (error) => error.code,
+        'code',
+        SeiseiErrorCode.unauthorized,
+      ),
+    );
+
+    expect((await provider.availability()).isAvailable, isFalse);
+    await expectLater(provider.generate(request), unauthorized);
+    await expectLater(provider.stream(request).drain<void>(), unauthorized);
   });
 
   test('should drop thinking once the prompt before it changed', () async {

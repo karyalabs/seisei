@@ -10,10 +10,13 @@ which checks requests and decodes replies.
 
 ## A whole provider
 
-This one talks to a made-up API that takes a prompt and streams text:
+This one talks to a made-up API with text, structured output, tools and
+streaming:
 
 <!-- readme-snippet: check -->
 ```dart
+import 'dart:convert';
+
 import 'package:seisei/provider.dart';
 import 'package:seisei/seisei.dart';
 import 'package:seisei_http/seisei_http.dart';
@@ -33,7 +36,12 @@ final class AcmeProvider implements SeiseiProvider {
   @override
   Future<ProviderAvailability> availability() async =>
       ProviderAvailability.available(
-        capabilities: {ModelCapability.streaming},
+        capabilities: {
+          ModelCapability.streaming,
+          ModelCapability.multiTurn,
+          ModelCapability.structuredGeneration,
+          ModelCapability.toolCalling,
+        },
       );
 
   @override
@@ -51,11 +59,7 @@ final class AcmeProvider implements SeiseiProvider {
         abort: abort,
         onFailure: _failure,
       );
-      return request.buildResponse(
-        text: reply['text'] as String?,
-        providerId: id,
-        rawValue: reply,
-      );
+      return _response(request, reply, reply['text'] as String?);
     } finally {
       abort.close();
     }
@@ -65,7 +69,8 @@ final class AcmeProvider implements SeiseiProvider {
   Stream<GenerationChunk<T>> stream<T>(GenerationRequest<T> request) async* {
     await checkCanServe(request, streaming: true);
     final abort = _abortFor(request);
-    final reply = ReplyStream(request, providerId: id);
+    final text = ReplyStream(request, providerId: id);
+    JsonMap? end;
     try {
       await for (final event in _http.postForEvents(
         _url,
@@ -74,14 +79,63 @@ final class AcmeProvider implements SeiseiProvider {
         abort: abort,
         onFailure: _failure,
       )) {
-        if (event['delta'] case final String delta) yield reply.add(delta);
+        if (event['delta'] case final String delta) yield text.add(delta);
+        // Acme's last event: the stop reason, tool calls and usage.
+        if (event['stop_reason'] != null) end = event;
       }
-      yield GenerationChunk.done(
-        request.buildResponse(text: reply.text, providerId: id),
-      );
+      if (end == null) {
+        // The connection closed early. Half a reply is not a reply.
+        throw const SeiseiException(
+          SeiseiErrorCode.network,
+          'Acme ended the stream before the reply was complete.',
+        );
+      }
+      yield GenerationChunk.done(_response(request, end, text.text));
     } finally {
       abort.close();
     }
+  }
+
+  /// Checks and decodes a finished [reply].
+  GenerationResponse<T> _response<T>(
+    GenerationRequest<T> request,
+    JsonMap reply,
+    String? text,
+  ) {
+    final finishReason = switch (reply['stop_reason']) {
+      'end' => FinishReason.stop,
+      'max_tokens' => FinishReason.length,
+      'tools' => FinishReason.toolCalls,
+      _ => FinishReason.other,
+    };
+    return request.buildResponse(
+      text: text,
+      toolCalls: [
+        for (final call in reply['tool_calls'] as List? ?? const [])
+          if (call case {
+            'id': final String id,
+            'name': final String name,
+            'arguments': final String json,
+          })
+            ToolCall(
+              id: id,
+              name: name,
+              arguments: parseToolArguments(
+                name,
+                json,
+                finishReason: finishReason,
+              ),
+            ),
+      ],
+      providerId: id,
+      finishReason: finishReason,
+      usage: switch (reply['usage']) {
+        {'input': final int input, 'output': final int output} =>
+          GenerationUsage(inputTokens: input, outputTokens: output),
+        _ => null,
+      },
+      rawValue: reply,
+    );
   }
 
   GenerationAbort _abortFor(GenerationRequest<Object?> request) =>
@@ -91,8 +145,36 @@ final class AcmeProvider implements SeiseiProvider {
       );
 
   Map<String, Object?> _body(GenerationRequest<Object?> request) => {
-    'prompt': request.prompt,
+    'messages': [
+      if (request.instructions case final text?)
+        {'role': 'system', 'text': text},
+      for (final message in request.messages)
+        {
+          'role': message.role.name,
+          'text': ?message.toolResult?.contentText ?? message.text,
+          'tool_call_id': ?message.toolResult?.callId,
+          if (message.toolCalls.isNotEmpty)
+            'tool_calls': [
+              for (final call in message.toolCalls)
+                {
+                  'id': call.id,
+                  'name': call.name,
+                  'arguments': jsonEncode(call.arguments),
+                },
+            ],
+        },
+    ],
+    'tools': [
+      for (final tool in request.tools)
+        {
+          'name': tool.name,
+          'description': tool.description,
+          'parameters': tool.parameters,
+        },
+    ],
+    'schema': ?request.schema?.toJsonSchema(),
     'temperature': ?request.options.temperature,
+    'max_tokens': ?request.options.maxOutputTokens,
   };
 
   // Runs before every attempt, so a retry gets a fresh token.
@@ -100,19 +182,30 @@ final class AcmeProvider implements SeiseiProvider {
     'authorization': 'Bearer ${await token()}',
   };
 
-  SeiseiException _failure(HttpFailure failure) => failure.toException(
-    'Acme returned HTTP ${failure.status}: ${failure.error['message']}',
-    // Only what the status does not say.
-    code: failure.error['code'] == 'prompt_too_long'
-        ? SeiseiErrorCode.contextLengthExceeded
-        : null,
-  );
+  SeiseiException _failure(HttpFailure failure) {
+    // `error` is empty when the body is not JSON, such as a proxy's page.
+    final detail = failure.error['message'];
+    return failure.toException(
+      'Acme returned HTTP ${failure.status}'
+      '${detail == null ? '.' : ': $detail'}',
+      // Only what the status does not say.
+      code: failure.error['code'] == 'prompt_too_long'
+          ? SeiseiErrorCode.contextLengthExceeded
+          : null,
+    );
+  }
 }
 ```
 
-Report every capability the provider handles, such as
-`structuredGeneration`, and only those: a request that needs another one fails
-in `checkCanServe`, and a router moves on.
+Report every capability the provider handles, and only those: a request that
+needs another one, such as `imageInput` here, fails in `checkCanServe`, and a
+router moves on. Two things are easy to miss:
+
+- A stream that stops early must fail with `network`. Wait for the API's own end
+  marker, or half a reply passes for a whole one.
+- A missing key is `unauthorized`, not `providerUnavailable`, which would be
+  retried. When `availability()` reports a missing key, throw that yourself
+  before `checkCanServe`.
 
 ## Failures
 
@@ -133,15 +226,17 @@ in `checkCanServe`, and a router moves on.
 | --- | --- |
 | 401, 402, 403 | `unauthorized` |
 | 408, 504 | `timeout` |
-| 429 | `rateLimited`, with the `Retry-After` hint |
+| 429 | `rateLimited` |
 | any other 4xx, or a redirect | `invalidRequest` |
 | anything else | `providerUnavailable` |
 
-Pass `isQuota: true` for a 429 that means an allowance is used up, so it is
-not retried.
+The `Retry-After` header becomes `retryAfter`, which the `RetryPolicy` honours
+on every error it retries. Pass `isQuota: true` for a 429 that means an
+allowance is used up, so it is not retried.
 
-The `RetryPolicy` decides on that code, also for an exception from `headers`. A reply that has started is never
-retried. Error messages name the URL without its query, which can hold a key.
+The `RetryPolicy` decides on that code, also for an exception from `headers`. A
+reply that has started is never retried. Error messages name the URL without its
+query, which can hold a key.
 
 ## Tests
 

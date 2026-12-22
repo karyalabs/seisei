@@ -9,6 +9,7 @@ void main() {
       capabilities: {
         ModelCapability.structuredGeneration,
         ModelCapability.streaming,
+        ModelCapability.onDeviceInference,
       },
       rawValue: {'title': 'Done'},
       streamDeltas: ['Do', 'ne'],
@@ -40,6 +41,7 @@ void main() {
         capabilities: {
           ModelCapability.structuredGeneration,
           ModelCapability.streaming,
+          ModelCapability.onDeviceInference,
         },
         rawValue: {'title': 'Done'},
         streamPartialRawValues: [

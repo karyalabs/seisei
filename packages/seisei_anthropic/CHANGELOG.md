@@ -1,5 +1,8 @@
 ## Unreleased
 
+- A missing API key fails with `unauthorized` instead of `providerUnavailable`.
+- `usage.inputTokens` includes the tokens written to and read from the prompt
+  cache.
 - Contract and linked-organization spend limits set
   `RateLimitedException.isQuota`, and a refusal in the middle of a streamed
   tool call is `refused` instead of `decodeFailed`.

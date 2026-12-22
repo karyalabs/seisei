@@ -78,6 +78,8 @@ void main() {
         id: 'scripted',
         capabilities: {
           ModelCapability.structuredGeneration,
+          ModelCapability.streaming,
+          ModelCapability.onDeviceInference,
           if (native) ...{
             ModelCapability.toolCalling,
             ModelCapability.multiTurn,

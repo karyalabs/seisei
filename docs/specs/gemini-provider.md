@@ -44,14 +44,14 @@ key.
 
 ## Tool calls and thought signatures
 
-Gemini 3 and later return an `id` with each `functionCall` and require the
-first call part's `thoughtSignature` to come back unchanged. The provider
-keeps the parts of the last 32 function-calling replies keyed by the first
-call id and replays them. For an assistant message it has no record of, it
-rebuilds the parts and puts the documented
-`skip_thought_signature_validator` signature on the first call. When the API
-sends no id, the provider makes one up with a private prefix and leaves it
-out of the request.
+Gemini 3 and later return an `id` with each `functionCall` and require the first
+call part's `thoughtSignature` to come back unchanged. The provider keeps the
+parts of the last 32 function-calling replies keyed by the first call id and
+replays them. A signature stays in the part it came in: streamed text parts are
+joined only while neither has one. For an assistant message it has no record of,
+it rebuilds the parts and puts the documented `skip_thought_signature_validator`
+signature on the first call. When the API sends no id, the provider makes one up
+with a private prefix and leaves it out of the request.
 
 ## Response mapping
 
@@ -70,8 +70,9 @@ out of the request.
 
 | Condition | Code |
 | --- | --- |
-| HTTP 401/402/403, `UNAUTHENTICATED`, `PERMISSION_DENIED`, `API_KEY_INVALID` | `unauthorized` |
+| no API key, HTTP 401/403, `UNAUTHENTICATED`, `PERMISSION_DENIED`, `API_KEY_INVALID` | `unauthorized` |
 | HTTP 429, `RESOURCE_EXHAUSTED` | `rateLimited`, `retryAfter` from `RetryInfo.retryDelay`, `isQuota` when a `QuotaFailure` names a per-day quota |
+| HTTP 402, used-up prepaid credit | `rateLimited` with `isQuota` |
 | `INVALID_ARGUMENT` for a token count over the limit | `contextLengthExceeded` |
 | any other 4xx | `invalidRequest` |
 | HTTP 408/504, `DEADLINE_EXCEEDED` | `timeout` |

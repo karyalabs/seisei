@@ -195,6 +195,25 @@ void main() {
     );
   });
 
+  test('should report a missing API key as unauthorized', () async {
+    final provider = GeminiProvider(model: 'gemini-test', apiKey: ' ');
+    final request = GenerationRequest.text(
+      'Hi',
+      privacyPolicy: PrivacyPolicy.cloudAllowed,
+    );
+    final unauthorized = throwsA(
+      isA<SeiseiException>().having(
+        (error) => error.code,
+        'code',
+        SeiseiErrorCode.unauthorized,
+      ),
+    );
+
+    expect((await provider.availability()).isAvailable, isFalse);
+    await expectLater(provider.generate(request), unauthorized);
+    await expectLater(provider.stream(request).drain<void>(), unauthorized);
+  });
+
   test('should request and validate structured output', () async {
     const schema = ObjectSchema(
       name: 'Draft',

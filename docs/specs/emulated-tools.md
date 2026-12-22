@@ -51,16 +51,16 @@ tools and on-device inference.
 
 ## Tool arguments
 
-`ToolDefinition.input` now carries the typed tool's `ObjectSchema`, and the
-step uses it, named `<tool>_args` when it has no name. A `Tool.json` tool's
-JSON Schema is converted when it stays in the common subset (objects with
+`ToolDefinition.input` now carries the typed tool's `ObjectSchema`, and the step
+uses it, named `<tool>_args` when it has no name. A `Tool.json` tool's JSON
+Schema is converted when it stays in the common subset (objects with
 `properties` and `required`, `string` with `enum` or `pattern`, `integer`,
-`number` with bounds, `boolean`, `array` with `items`); nested objects are
-named after their path. Otherwise, as for objects
-that take fields they do not name (`additionalProperties`), the model writes
-the arguments as a JSON string, described with the raw schema, and text that is
-not a JSON object fails with `decodeFailed`. An empty schema means no
-arguments.
+`number` with bounds, `boolean`, `array` with `items`); nested objects are named
+after their path. Otherwise, as for objects that take fields they do not name
+(`additionalProperties`), the model writes the arguments as a JSON string,
+described with the raw schema, and text that is not a JSON object is a bad call.
+The model is told what was wrong with a bad call and tries again, as on any
+provider. An empty schema means no arguments.
 
 ## Constraints
 

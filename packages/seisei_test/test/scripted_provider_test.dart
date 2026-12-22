@@ -149,23 +149,58 @@ void main() {
       });
     });
 
-    test('should report unavailable when asked to', () async {
-      final provider = ScriptedProvider(
+    test('should refuse what a real provider would refuse', () async {
+      ScriptedProvider provider({
+        Set<ModelCapability>? capabilities,
+        bool available = true,
+      }) => ScriptedProvider(
         id: 'scripted',
-        replies: const [],
-        available: false,
+        replies: const [ScriptedReply.value('x')],
+        capabilities: capabilities,
+        available: available,
       );
-      expect((await provider.availability()).isAvailable, isFalse);
+      final cases = [
+        (provider(available: false), SeiseiErrorCode.providerUnavailable),
+        (
+          provider(capabilities: {ModelCapability.streaming}),
+          SeiseiErrorCode.privacyPolicyRejected,
+        ),
+      ];
+      for (final (provider, code) in cases) {
+        await expectLater(
+          provider.generate(_request('a')),
+          throwsSeiseiError(code),
+        );
+        await expectLater(
+          provider.stream(_request('a')).drain<void>(),
+          throwsSeiseiError(code),
+        );
+      }
+      await expectLater(
+        provider(
+          capabilities: {ModelCapability.onDeviceInference},
+        ).stream(_request('a')).drain<void>(),
+        throwsSeiseiError(SeiseiErrorCode.unsupportedCapability),
+      );
     });
 
-    test('should report every capability by default', () async {
-      final provider = ScriptedProvider(id: 'scripted', replies: const []);
-      expect((await provider.availability()).capabilities, {
-        ModelCapability.structuredGeneration,
-        ModelCapability.streaming,
-        ModelCapability.toolCalling,
-        ModelCapability.multiTurn,
-      });
+    test('should report the usage of a reply', () async {
+      const usage = GenerationUsage(inputTokens: 3, outputTokens: 2);
+      final provider = ScriptedProvider(
+        id: 'scripted',
+        replies: const [
+          ScriptedReply.toolCalls([
+            ToolCall(id: 'c1', name: 'lookup'),
+          ], usage: usage),
+          ScriptedReply.value('done', usage: usage),
+        ],
+      );
+
+      final response = await provider.generate(_request('a'));
+      final chunks = await provider.stream(_request('b')).toList();
+
+      expect(response.usage?.totalTokens, 5);
+      expect(chunks.last.usage?.totalTokens, 5);
     });
   });
 

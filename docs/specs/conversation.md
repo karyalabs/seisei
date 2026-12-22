@@ -31,7 +31,8 @@ maxSteps:, maxMessages:, options:, privacyPolicy:)` in `package:seisei`
   can show the user's message before the answer lands.
 - `changes` is a broadcast `Stream<void>` that fires after `history`,
   `pending` or `failed` changes (pure Dart, no `ChangeNotifier`).
-  `close()` cancels the active run and closes it.
+  `close()` cancels the active run and closes it. Starting a turn after that
+  throws `StateError`.
 
 ## History
 
@@ -93,7 +94,7 @@ always kept, and the new turn is sent whole even if it alone is longer.
 
 Instructions, tools and policies are the app's and are passed again to
 `Conversation.fromJson(json, client, ...)`, so a saved chat picks up a newer
-system prompt. A turn in progress is not saved.
+system prompt. A turn in progress is not saved, and neither is `failed`.
 
 Images on a user message are saved with it, as `images: [{"url": ...}]` or
 `[{"mimeType": ..., "data": ...}]` with base64 bytes, so a chat with photos

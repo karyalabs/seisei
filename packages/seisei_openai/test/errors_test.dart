@@ -81,6 +81,22 @@ void main() {
       }
     });
 
+    test('should read the type when the code repeats the status', () async {
+      server.enqueue(
+        const JsonReply({
+          'error': {
+            'code': 400,
+            'message': 'request (40090 tokens) exceeds the context size',
+            'type': 'exceed_context_size_error',
+          },
+        }, statusCode: 400),
+      );
+      await expectLater(
+        provider.generate(_request()),
+        throwsSeiseiError(SeiseiErrorCode.contextLengthExceeded),
+      );
+    });
+
     test('should map 429 to a rate limit with Retry-After', () async {
       server.enqueue(
         const JsonReply(
