@@ -1,5 +1,10 @@
 ## Unreleased
 
+- A request a safety policy stopped, such as `cyber_policy` or Azure's
+  `content_filter`, fails with `refused`. Image and account errors inside a
+  stream are no longer reported as retryable.
+- `OpenAiResponsesProvider` leaves `commentary` messages out of structured
+  output, and sends each message's `phase` back with its tool calls.
 - `OpenAiResponsesProvider` sends a reasoning model's encrypted reasoning back
   with its tool calls, as OpenAI recommends.
 - **Breaking:** the deprecated `responseSchemaMetadataKey`,

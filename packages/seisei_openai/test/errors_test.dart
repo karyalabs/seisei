@@ -69,6 +69,8 @@ void main() {
           'context_length_exceeded',
           isSeiseiError(SeiseiErrorCode.contextLengthExceeded),
         ),
+        ('cyber_policy', isSeiseiError(SeiseiErrorCode.refused)),
+        ('content_filter', isSeiseiError(SeiseiErrorCode.refused)),
       ]) {
         server.enqueue(
           JsonReply({

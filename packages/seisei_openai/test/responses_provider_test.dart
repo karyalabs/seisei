@@ -174,6 +174,86 @@ void main() {
     ]);
   });
 
+  test('should keep commentary apart from the answer', () async {
+    Map<String, Object?> message(String event, String phase) => {
+      'type': 'response.output_item.$event',
+      'item': {
+        'type': 'message',
+        'id': phase,
+        'role': 'assistant',
+        'phase': phase,
+        'content': <Object?>[],
+      },
+    };
+    const call = {
+      'type': 'function_call',
+      'id': 'fc_1',
+      'call_id': 'call_1',
+      'name': 'lookup',
+      'arguments': '{}',
+    };
+    server
+      ..enqueue(
+        SseReply([
+          message('added', 'commentary'),
+          {..._text('Working on it.'), 'item_id': 'commentary'},
+          message('done', 'commentary'),
+          message('added', 'final_answer'),
+          {..._text('{"title":"Hi"}'), 'item_id': 'final_answer'},
+          _completed(),
+        ]),
+      )
+      ..enqueue(
+        SseReply([
+          message('done', 'commentary'),
+          const {'type': 'response.output_item.done', 'item': call},
+          _completed(),
+        ]),
+      )
+      ..enqueue(SseReply([_text('{"title":"Hi"}'), _completed()]));
+
+    final chunks = await provider.stream(structured()).toList();
+    expect(chunks.last.value, {'title': 'Hi'});
+
+    // The phase goes back with the reply it labels.
+    final request = structured();
+    final called = await provider.generate(request);
+    await provider.generate(
+      request.appending([
+        GenerationMessage.assistant(toolCalls: called.toolCalls),
+        const GenerationMessage.toolResult(
+          ToolResult(callId: 'call_1', name: 'lookup', content: 'found'),
+        ),
+      ]),
+    );
+    final input = server.requests.last.body['input']! as List<Object?>;
+    expect(input[1], message('done', 'commentary')['item']);
+    expect(input[2], call);
+  });
+
+  test('should not use a tool call the content filter cut off', () async {
+    server.enqueue(
+      SseReply([
+        const {
+          'type': 'response.output_item.done',
+          'item': {
+            'type': 'function_call',
+            'id': 'fc_1',
+            'call_id': 'call_1',
+            'name': 'lookup',
+            'arguments': '{"q":',
+          },
+        },
+        _completed(incomplete: {'reason': 'content_filter'}),
+      ]),
+    );
+
+    await expectLater(
+      provider.generate(structured()),
+      throwsSeiseiError(SeiseiErrorCode.refused),
+    );
+  });
+
   test('should fail when the stream ends before completing', () async {
     server.enqueue(SseReply([_text('{"title":"Hi"}')]));
 
@@ -245,15 +325,23 @@ void main() {
         {'type': 'error', 'code': 'rate_limit_exceeded', 'message': 'Slow.'},
         SeiseiErrorCode.rateLimited,
       ),
-      (
-        {
-          'type': 'response.failed',
-          'response': {
-            'error': {'code': 'invalid_prompt', 'message': 'No.'},
+      for (final (reason, code) in [
+        ('invalid_prompt', SeiseiErrorCode.invalidRequest),
+        ('image_too_large', SeiseiErrorCode.invalidRequest),
+        ('data_residency_mismatch', SeiseiErrorCode.invalidRequest),
+        ('image_content_policy_violation', SeiseiErrorCode.refused),
+        ('subscription_sharing_invalid_user', SeiseiErrorCode.unauthorized),
+        ('vector_store_timeout', SeiseiErrorCode.providerUnavailable),
+      ])
+        (
+          {
+            'type': 'response.failed',
+            'response': {
+              'error': {'code': reason, 'message': 'No.'},
+            },
           },
-        },
-        SeiseiErrorCode.invalidRequest,
-      ),
+          code,
+        ),
     ]) {
       server.enqueue(SseReply([event]));
       await expectLater(

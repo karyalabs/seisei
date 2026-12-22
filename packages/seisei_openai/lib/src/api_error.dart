@@ -43,8 +43,19 @@ const Set<String> _quotaCodes = {
   'organization_usage_limit_exceeded',
 };
 
+/// Codes that mean a safety or content policy stopped the request.
+const Set<String> _policyCodes = {
+  'bio_policy',
+  'content_filter',
+  'content_policy_violation',
+  'cyber_policy',
+  'image_content_policy_violation',
+  'misalignment_policy_violation',
+};
+
 /// Codes with a 403 that signing in again does not fix.
 const Set<String> _planRejections = {
+  'subscription_sharing_unsupported_capability',
   'subscription_sharing_user_not_eligible',
   'subscription_sharing_route_not_supported',
   'chatpass_v2_scope_not_authorized',
@@ -80,13 +91,18 @@ SeiseiException openAiException(
       'rate_limit_exceeded' ||
       'rate_limit_error' ||
       'slow_down' => SeiseiErrorCode.rateLimited,
-      'invalid_api_key' || 'token_expired' => SeiseiErrorCode.unauthorized,
+      'invalid_api_key' ||
+      'token_expired' ||
+      'subscription_sharing_invalid_user' => SeiseiErrorCode.unauthorized,
       'context_length_exceeded' => SeiseiErrorCode.contextLengthExceeded,
+      _ when _policyCodes.contains(code) => SeiseiErrorCode.refused,
       _ when _planRejections.contains(code) => SeiseiErrorCode.invalidRequest,
       // Without an HTTP status, only the error itself says who is at fault.
       final code?
           when status == null &&
               (code.startsWith('invalid_') ||
+                  code.contains('image') ||
+                  code == 'data_residency_mismatch' ||
                   type == 'invalid_request_error') =>
         SeiseiErrorCode.invalidRequest,
       _ => null,

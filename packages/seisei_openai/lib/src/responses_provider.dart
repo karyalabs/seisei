@@ -129,10 +129,11 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
 
   final ModelHttpClient _http;
 
-  /// Output items of recent replies that reasoned before calling tools,
-  /// keyed by the first tool call id. Sending them back lets the model go on
-  /// from its reasoning, which [GenerationMessage] does not carry. OpenAI
-  /// ignores reasoning that no longer fits the conversation or the model.
+  /// Output items of recent replies that called tools, keyed by the first
+  /// tool call id. Sending them back lets the model go on from its reasoning
+  /// and keeps the `phase` of its messages, which [GenerationMessage] does
+  /// not carry. OpenAI ignores reasoning that no longer fits the
+  /// conversation or the model.
   final _replayed = <String, List<JsonMap>>{};
   static const _replayLimit = 256;
 
@@ -168,7 +169,7 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
       cancellation: request.cancellation,
     );
     try {
-      final reply = _ResponseBuilder();
+      final reply = _ResponseBuilder(structured: request.schema != null);
       await for (final event in _events(request, abort)) {
         reply.add(event);
         if (reply.isDone) break;
@@ -188,7 +189,7 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
     );
     try {
       final chunks = ReplyStream(request, providerId: id);
-      final reply = _ResponseBuilder();
+      final reply = _ResponseBuilder(structured: request.schema != null);
       await for (final event in _events(request, abort)) {
         final delta = reply.add(event);
         if (delta.isNotEmpty) yield chunks.add(delta, rawValue: event);
@@ -255,12 +256,15 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
       rawValue: reply,
       metadata: {statusMetadataKey: reply.status},
     );
-    final reasoned = reply.output.any(
-      (item) =>
-          item['type'] == 'reasoning' && item['encrypted_content'] is String,
-    );
-    if (reply.toolCalls.isNotEmpty && reasoned) {
-      _replayed[reply.toolCalls.first.id] = reply.output;
+    // Reasoning can only go back encrypted, as OpenAI may not have stored it.
+    final replay = [
+      for (final item in reply.output)
+        if (item['type'] != 'reasoning' || item['encrypted_content'] is String)
+          item,
+    ];
+    if (reply.toolCalls.isNotEmpty &&
+        replay.any((i) => i['type'] == 'reasoning' || i['phase'] != null)) {
+      _replayed[reply.toolCalls.first.id] = replay;
       if (_replayed.length > _replayLimit) {
         _replayed.remove(_replayed.keys.first);
       }
@@ -391,6 +395,13 @@ final class OpenAiResponse {
 
 /// Assembles a reply from the events of one response.
 final class _ResponseBuilder {
+  _ResponseBuilder({required this.structured});
+
+  /// Whether the reply is one JSON value. Commentary the model writes on the
+  /// way to it is then left out of the text, which it would break.
+  final bool structured;
+
+  final _commentary = <Object?>{};
   final _text = StringBuffer();
   final _refusal = StringBuffer();
   final _calls = <String, _CallBuilder>{};
@@ -406,6 +417,7 @@ final class _ResponseBuilder {
   String add(JsonMap event) {
     switch (event['type']) {
       case 'response.output_text.delta':
+        if (_commentary.contains(event['item_id'])) break;
         final delta = event['delta'] as String? ?? '';
         _text.write(delta);
         return delta;
@@ -414,6 +426,9 @@ final class _ResponseBuilder {
       case 'response.output_item.added' || 'response.output_item.done':
         if (event['item'] case final JsonMap item) {
           if (event['type'] == 'response.output_item.done') _output.add(item);
+          if (structured && item['phase'] == 'commentary') {
+            _commentary.add(item['id']);
+          }
           if (item['type'] == 'function_call') {
             _call(item['id'] ?? item['call_id']).update(item);
           }
@@ -468,12 +483,14 @@ final class _ResponseBuilder {
       status: status,
       text: _text.isEmpty ? null : _text.toString(),
       toolCalls: [
-        for (final call in _calls.values)
-          call.build(
-            _incompleteReason == 'max_output_tokens'
-                ? FinishReason.length
-                : null,
-          ),
+        // The filter can stop a call halfway, so none of them is used.
+        if (_incompleteReason != 'content_filter')
+          for (final call in _calls.values)
+            call.build(
+              _incompleteReason == 'max_output_tokens'
+                  ? FinishReason.length
+                  : null,
+            ),
       ],
       output: _output,
       incompleteReason: _incompleteReason,
