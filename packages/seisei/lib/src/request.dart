@@ -18,10 +18,12 @@ typedef GenerationDecoder<T> = T Function(Object? rawValue);
 /// ignoring it. [requiredCapabilities] lists what a provider needs to serve
 /// the request, so a `SeiseiRouter` can skip providers that cannot.
 final class GenerationRequest<T> {
-  /// Creates a single-turn request for [prompt].
+  /// Creates a single-turn request for [prompt] and the [images] it refers
+  /// to, if any.
   GenerationRequest({
     required String prompt,
     required GenerationDecoder<T> decode,
+    List<GenerationImage> images = const [],
     String? instructions,
     ObjectSchema? schema,
     GenerationOptions options = const GenerationOptions(),
@@ -32,7 +34,7 @@ final class GenerationRequest<T> {
     Duration? timeout,
     CancellationToken? cancellation,
   }) : this.conversation(
-         messages: [GenerationMessage.user(prompt)],
+         messages: [GenerationMessage.user(prompt, images: images)],
          decode: decode,
          instructions: instructions,
          schema: schema,
@@ -70,7 +72,8 @@ final class GenerationRequest<T> {
   }
 
   /// Creates a single-turn request whose reply must match [schema], decoded
-  /// with [fromJson].
+  /// with [fromJson]. Pass [images] to extract data from pictures, such as
+  /// the total on a photo of a receipt.
   ///
   /// The provider validates the reply against [schema] before [fromJson]
   /// runs. A reply that is not a JSON object fails with a [SeiseiException]
@@ -79,6 +82,7 @@ final class GenerationRequest<T> {
     required String prompt,
     required ObjectSchema schema,
     required T Function(Map<String, Object?> json) fromJson,
+    List<GenerationImage> images = const [],
     String? instructions,
     GenerationOptions options = const GenerationOptions(),
     PrivacyPolicy privacyPolicy = PrivacyPolicy.onDevicePreferred,
@@ -89,6 +93,7 @@ final class GenerationRequest<T> {
   }) {
     return GenerationRequest<T>(
       prompt: prompt,
+      images: images,
       schema: schema,
       decode: (rawValue) {
         if (rawValue is! Map) {
@@ -168,8 +173,12 @@ final class GenerationRequest<T> {
         1;
   }
 
+  /// Whether any message carries images.
+  bool get hasImages => messages.any((message) => message.images.isNotEmpty);
+
   /// Every capability a provider needs to serve this request: [capabilities]
   /// plus the ones implied by [schema], [tools], a multi-turn conversation,
+  /// images ([ModelCapability.imageInput]),
   /// [GenerationOptions.stopSequences] and [GenerationOptions.seed].
   Set<ModelCapability> get requiredCapabilities {
     return {
@@ -177,6 +186,7 @@ final class GenerationRequest<T> {
       if (schema != null) ModelCapability.structuredGeneration,
       if (tools.isNotEmpty) ModelCapability.toolCalling,
       if (isMultiTurn) ModelCapability.multiTurn,
+      if (hasImages) ModelCapability.imageInput,
       if (options.stopSequences.isNotEmpty) ModelCapability.stopSequences,
       if (options.seed != null) ModelCapability.seed,
     };
@@ -184,7 +194,8 @@ final class GenerationRequest<T> {
 
   /// Returns a copy of this request with the given fields replaced.
   ///
-  /// [prompt] replaces the text of the last user message. Set [clearSchema]
+  /// [prompt] replaces the text of the last user message and keeps its
+  /// images. Set [clearSchema]
   /// or [clearInstructions] to remove those fields.
   GenerationRequest<T> copyWith({
     String? prompt,
@@ -209,7 +220,10 @@ final class GenerationRequest<T> {
       );
       nextMessages = [
         if (index < 0) ...nextMessages else ...nextMessages.take(index),
-        GenerationMessage.user(prompt),
+        GenerationMessage.user(
+          prompt,
+          images: index < 0 ? const [] : nextMessages[index].images,
+        ),
         if (index >= 0) ...nextMessages.skip(index + 1),
       ];
     }

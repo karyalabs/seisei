@@ -236,6 +236,35 @@ void main() {
     });
   });
 
+  test('should skip providers that cannot see images', () async {
+    final router = SeiseiRouter([
+      FakeProvider(
+        id: 'text',
+        capabilities: {ModelCapability.structuredGeneration},
+        rawValue: 'blind',
+      ),
+      FakeProvider(
+        id: 'vision',
+        capabilities: {
+          ModelCapability.structuredGeneration,
+          ModelCapability.imageInput,
+        },
+        rawValue: 'a cat',
+      ),
+    ]);
+
+    final response = await router.generate(
+      GenerationRequest<String>(
+        prompt: 'What is this?',
+        images: [GenerationImage.url(Uri.parse('https://a.test/cat.png'))],
+        decode: (raw) => raw! as String,
+        privacyPolicy: PrivacyPolicy.cloudAllowed,
+      ),
+    );
+
+    expect(response.providerId, 'vision');
+  });
+
   test('should explain every rejection when no provider fits', () async {
     final router = SeiseiRouter([
       _RecordingProvider(

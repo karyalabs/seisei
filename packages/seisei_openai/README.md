@@ -182,6 +182,14 @@ only calls tools, `hasValue` is `false` and the decoder does not run.
 Send results back as `GenerationMessage.toolResult(...)` messages, or let
 `SeiseiClient.run` run the whole loop with typed tools.
 
+## Images
+
+Images on user messages (`GenerationRequest(images: [...])`) are sent as
+`image_url` parts in chat completions and `input_image` parts in the
+Responses API: bytes as a base64 `data:` URL, URLs as they are. Both
+providers report `ModelCapability.imageInput` by default; leave it out of
+`capabilities` for a text-only model so a router skips it.
+
 ## Responses API
 
 `OpenAiResponsesProvider` talks to `POST /responses` instead of chat

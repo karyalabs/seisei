@@ -3,6 +3,11 @@
 - **Breaking:** `OpenAiRetryPolicy` is gone. `retry:` takes seisei's
   `RetryPolicy`, which adds jitter (default 0.2; pass `jitter: 0` for the
   old exact backoff) and an injectable `sleep`.
+- Image input: `OpenAiCompatibleProvider` sends images as `image_url`
+  parts and `OpenAiResponsesProvider` as `input_image` parts (bytes as a
+  base64 `data:` URL). Both report `ModelCapability.imageInput` by default;
+  remove it from `capabilities` for a text-only model.
+
 - `OpenAiResponsesProvider` for the Responses API (`POST /responses`). It
   streams over the wire, sends `store: false` by default, and supports
   structured output, function tools and multi-turn input. A

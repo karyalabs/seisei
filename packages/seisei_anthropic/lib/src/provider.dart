@@ -65,6 +65,7 @@ final class AnthropicProvider implements SeiseiProvider {
     ModelCapability.toolCalling,
     ModelCapability.multiTurn,
     ModelCapability.stopSequences,
+    ModelCapability.imageInput,
   });
 
   /// [GenerationRequest.metadata] key for extra request body fields Seisei
@@ -446,7 +447,11 @@ final class AnthropicProvider implements SeiseiProvider {
         case GenerationRole.system:
           break;
         case GenerationRole.user:
-          add('user', [_text(message.text ?? '')]);
+          add('user', [
+            for (final image in message.images) _image(image),
+            if (message.images.isEmpty || (message.text ?? '').isNotEmpty)
+              _text(message.text ?? ''),
+          ]);
         case GenerationRole.assistant:
           final replay = message.toolCalls.isEmpty
               ? null
@@ -486,6 +491,18 @@ final class AnthropicProvider implements SeiseiProvider {
   static Map<String, Object?> _text(String text) => {
     'type': 'text',
     'text': text,
+  };
+
+  static Map<String, Object?> _image(GenerationImage image) => {
+    'type': 'image',
+    'source': switch (image.url) {
+      final url? => {'type': 'url', 'url': url.toString()},
+      null => {
+        'type': 'base64',
+        'media_type': image.mimeType,
+        'data': image.base64Data,
+      },
+    },
   };
 
   AnthropicMessage _message({

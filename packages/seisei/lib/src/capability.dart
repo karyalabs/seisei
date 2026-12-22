@@ -18,7 +18,10 @@ final class ModelCapability {
   /// Inference runs on the user's device.
   static const onDeviceInference = ModelCapability('on_device_inference');
 
-  /// Model can accept image segments.
+  /// Model can see images (`GenerationImage`) in user messages.
+  ///
+  /// `GenerationRequest.requiredCapabilities` adds it when a message has
+  /// images.
   static const imageInput = ModelCapability('image_input');
 
   /// Conversations with earlier assistant turns or tool results.

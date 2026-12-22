@@ -88,6 +88,7 @@ final class OpenAiCompatibleProvider implements SeiseiProvider {
     ModelCapability.multiTurn,
     ModelCapability.stopSequences,
     ModelCapability.seed,
+    ModelCapability.imageInput,
   });
 
   /// Metadata key for an [ObjectSchema] that constrains the response.
@@ -608,6 +609,18 @@ final class OpenAiCompatibleProvider implements SeiseiProvider {
   Map<String, Object?> _message(GenerationMessage message) {
     return switch (message.role) {
       GenerationRole.system => {'role': 'system', 'content': message.text},
+      GenerationRole.user when message.images.isNotEmpty => {
+        'role': 'user',
+        'content': [
+          for (final image in message.images)
+            {
+              'type': 'image_url',
+              'image_url': {'url': image.dataUrl},
+            },
+          if (message.text case final String text when text.isNotEmpty)
+            {'type': 'text', 'text': text},
+        ],
+      },
       GenerationRole.user => {'role': 'user', 'content': message.text},
       GenerationRole.assistant => {
         'role': 'assistant',

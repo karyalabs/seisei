@@ -50,6 +50,9 @@ final chunk.
 - **Extra fields.** Put fields Seisei has no typed option for, such as
   `thinking` or `output_config.effort`, under
   `AnthropicProvider.requestOptionsMetadataKey` in the request metadata.
+- **Images.** Images on user messages are sent as `image` blocks before the
+  text: bytes as a `base64` source, URLs as a `url` source. The provider
+  reports `ModelCapability.imageInput`.
 - **Tool loops.** The provider keeps the content of recent tool-calling
   replies, `thinking` blocks included, and sends it back unchanged when the
   conversation repeats those calls.

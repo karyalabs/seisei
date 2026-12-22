@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:meta/meta.dart';
 import 'package:seisei/src/capability.dart';
 import 'package:seisei/src/tool.dart';
@@ -17,20 +20,184 @@ enum GenerationRole {
   tool,
 }
 
+/// An image sent to the model with a user message.
+///
+/// Create one from encoded image [bytes] (PNG, JPEG, WebP or GIF) or from
+/// an `https` [url] the provider fetches itself. Requests that carry images
+/// need [ModelCapability.imageInput], so a router only sends them to
+/// providers that can see them.
+///
+/// ```dart
+/// final receipt = GenerationImage.bytes(await file.readAsBytes());
+/// final request = GenerationRequest.structured(
+///   prompt: 'What is the total on this receipt?',
+///   images: [receipt],
+///   schema: receiptSchema,
+///   fromJson: Receipt.fromJson,
+/// );
+/// ```
+@immutable
+final class GenerationImage {
+  /// An image from its encoded [bytes].
+  ///
+  /// The [mimeType] is read from the bytes when omitted. Throws an
+  /// [ArgumentError] when [bytes] is empty, when the type is not one of
+  /// [supportedMimeTypes], when it cannot be detected, or when [mimeType]
+  /// disagrees with the bytes (providers reject such images).
+  factory GenerationImage.bytes(Uint8List bytes, {String? mimeType}) {
+    if (bytes.isEmpty) {
+      throw ArgumentError.value(bytes, 'bytes', 'Must not be empty.');
+    }
+    final detected = detectMimeType(bytes);
+    final declared = mimeType == null ? null : _normalize(mimeType);
+    if (declared != null && !supportedMimeTypes.contains(declared)) {
+      throw ArgumentError.value(
+        mimeType,
+        'mimeType',
+        'Unsupported image type. Use one of '
+            '${supportedMimeTypes.join(', ')}.',
+      );
+    }
+    if (declared != null && detected != null && declared != detected) {
+      throw ArgumentError.value(
+        mimeType,
+        'mimeType',
+        'The bytes are $detected, not $declared.',
+      );
+    }
+    final type = declared ?? detected;
+    if (type == null) {
+      throw ArgumentError.value(
+        mimeType,
+        'mimeType',
+        'Could not detect the image type. Send PNG, JPEG, WebP or GIF '
+            'bytes, or pass mimeType.',
+      );
+    }
+    return GenerationImage._(bytes: bytes, mimeType: type);
+  }
+
+  /// An image at [url], which the provider downloads.
+  ///
+  /// [url] must be `https`. A `data:` URL is decoded into
+  /// [GenerationImage.bytes]. Throws an [ArgumentError] for any other
+  /// scheme.
+  factory GenerationImage.url(Uri url) {
+    if (url.scheme == 'data') {
+      final data = url.data!;
+      return GenerationImage.bytes(
+        data.contentAsBytes(),
+        mimeType: data.mimeType,
+      );
+    }
+    if (url.scheme != 'https' || url.host.isEmpty) {
+      throw ArgumentError.value(url, 'url', 'Must be an https URL.');
+    }
+    return GenerationImage._(url: url);
+  }
+
+  const GenerationImage._({this.bytes, this.mimeType, this.url});
+
+  /// Image types every image-capable provider accepts.
+  static const Set<String> supportedMimeTypes = {
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+    'image/gif',
+  };
+
+  /// The type of the encoded image in [bytes], read from its first bytes,
+  /// or `null` when it is not one of [supportedMimeTypes].
+  static String? detectMimeType(List<int> bytes) {
+    bool startsWith(List<int> prefix, [int offset = 0]) {
+      if (bytes.length < offset + prefix.length) return false;
+      for (var i = 0; i < prefix.length; i++) {
+        if (bytes[offset + i] != prefix[i]) return false;
+      }
+      return true;
+    }
+
+    if (startsWith(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])) {
+      return 'image/png';
+    }
+    if (startsWith(const [0xFF, 0xD8, 0xFF])) return 'image/jpeg';
+    if (startsWith(ascii.encode('GIF87a')) ||
+        startsWith(ascii.encode('GIF89a'))) {
+      return 'image/gif';
+    }
+    if (startsWith(ascii.encode('RIFF')) &&
+        startsWith(ascii.encode('WEBP'), 8)) {
+      return 'image/webp';
+    }
+    return null;
+  }
+
+  static String _normalize(String mimeType) {
+    final type = mimeType.split(';').first.trim().toLowerCase();
+    return type == 'image/jpg' ? 'image/jpeg' : type;
+  }
+
+  /// The encoded image, or `null` for a [url] image.
+  final Uint8List? bytes;
+
+  /// The image type, such as `image/png`, or `null` for a [url] image.
+  final String? mimeType;
+
+  /// Where the provider downloads the image, or `null` for [bytes].
+  final Uri? url;
+
+  /// [bytes] as base64, or `null` for a [url] image.
+  String? get base64Data => switch (bytes) {
+    final bytes? => base64Encode(bytes),
+    null => null,
+  };
+
+  /// A `data:` URL for [bytes], or [url] itself. This is the form
+  /// OpenAI-style APIs take.
+  String get dataUrl => switch (bytes) {
+    final bytes? => 'data:$mimeType;base64,${base64Encode(bytes)}',
+    null => url.toString(),
+  };
+
+  @override
+  bool operator ==(Object other) {
+    return other is GenerationImage &&
+        other.mimeType == mimeType &&
+        other.url == url &&
+        _bytesEqual(other.bytes, bytes);
+  }
+
+  @override
+  int get hashCode => Object.hash(mimeType, url, bytes?.length);
+
+  @override
+  String toString() => url != null
+      ? 'GenerationImage($url)'
+      : 'GenerationImage($mimeType, ${bytes!.length} bytes)';
+}
+
+bool _bytesEqual(Uint8List? a, Uint8List? b) {
+  if (a == null || b == null) return a == b;
+  return _listEquals(a, b);
+}
+
 /// One turn of a conversation sent with a generation request.
 ///
-/// Build messages with the named constructors. Content is text for now;
-/// other segment types, such as images, are planned as additional fields.
+/// Build messages with the named constructors. A user message carries text
+/// and, optionally, [images]; providers send the images before the text.
 @immutable
 final class GenerationMessage {
   /// A system message with the app's [text] instructions.
   const GenerationMessage.system(String this.text)
     : role = GenerationRole.system,
+      images = const [],
       toolCalls = const [],
       toolResult = null;
 
-  /// A user message.
-  const GenerationMessage.user(String this.text)
+  /// A user message with [text] and the [images] it refers to, if any.
+  ///
+  /// A message with images needs [ModelCapability.imageInput].
+  const GenerationMessage.user(String this.text, {this.images = const []})
     : role = GenerationRole.user,
       toolCalls = const [],
       toolResult = null;
@@ -38,12 +205,14 @@ final class GenerationMessage {
   /// An earlier model reply, with the [toolCalls] it made, if any.
   const GenerationMessage.assistant({this.text, this.toolCalls = const []})
     : role = GenerationRole.assistant,
+      images = const [],
       toolResult = null;
 
   /// The result of a tool call, sent back so the model can continue.
   const GenerationMessage.toolResult(ToolResult this.toolResult)
     : role = GenerationRole.tool,
       text = null,
+      images = const [],
       toolCalls = const [];
 
   /// Who wrote this message.
@@ -52,6 +221,9 @@ final class GenerationMessage {
   /// Text content, `null` for tool results and for assistant turns that only
   /// call tools.
   final String? text;
+
+  /// Images in a user message, in the order given. Empty for other roles.
+  final List<GenerationImage> images;
 
   /// Tool calls the model made in an assistant turn.
   final List<ToolCall> toolCalls;
@@ -64,16 +236,27 @@ final class GenerationMessage {
     return other is GenerationMessage &&
         other.role == role &&
         other.text == text &&
+        _listEquals(other.images, images) &&
         _listEquals(other.toolCalls, toolCalls) &&
         other.toolResult == toolResult;
   }
 
   @override
-  int get hashCode =>
-      Object.hash(role, text, Object.hashAll(toolCalls), toolResult);
+  int get hashCode => Object.hash(
+    role,
+    text,
+    Object.hashAll(images),
+    Object.hashAll(toolCalls),
+    toolResult,
+  );
 
   @override
-  String toString() => 'GenerationMessage(${role.name}: ${text ?? toolResult})';
+  String toString() {
+    final images = this.images.isEmpty
+        ? ''
+        : ' +${this.images.length} image(s)';
+    return 'GenerationMessage(${role.name}: ${text ?? toolResult}$images)';
+  }
 }
 
 /// Provider-neutral sampling options.

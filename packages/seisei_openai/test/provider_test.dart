@@ -1,6 +1,8 @@
 @TestOn('vm')
 library;
 
+import 'dart:typed_data';
+
 import 'package:seisei/seisei.dart';
 import 'package:seisei_openai/seisei_openai.dart';
 import 'package:seisei_test/seisei_test.dart';
@@ -79,6 +81,7 @@ void main() {
         ModelCapability.multiTurn,
         ModelCapability.stopSequences,
         ModelCapability.seed,
+        ModelCapability.imageInput,
       });
       expect(customAvailability.capabilities, {
         ModelCapability.structuredGeneration,
@@ -164,6 +167,40 @@ void main() {
         ],
         'stream': false,
       });
+    });
+
+    test('should send images as image_url parts', () async {
+      server.enqueue(JsonReply(completionBody(content: 'a cat')));
+      final png = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10]);
+
+      await provider.generate(
+        GenerationRequest<String>(
+          prompt: 'What is this?',
+          images: [
+            GenerationImage.bytes(png),
+            GenerationImage.url(Uri.parse('https://a.test/cat.jpg')),
+          ],
+          decode: (raw) => raw! as String,
+          privacyPolicy: PrivacyPolicy.cloudAllowed,
+        ),
+      );
+
+      expect(server.requests.single.body['messages'], [
+        {
+          'role': 'user',
+          'content': [
+            {
+              'type': 'image_url',
+              'image_url': {'url': 'data:image/png;base64,iVBORw0KGgo='},
+            },
+            {
+              'type': 'image_url',
+              'image_url': {'url': 'https://a.test/cat.jpg'},
+            },
+            {'type': 'text', 'text': 'What is this?'},
+          ],
+        },
+      ]);
     });
 
     test('should send the API key as a bearer token', () async {

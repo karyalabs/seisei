@@ -3,6 +3,10 @@
 - **Breaking:** `AnthropicRetryPolicy` is gone. `retry:` takes seisei's
   `RetryPolicy`, which adds jitter (default 0.2; pass `jitter: 0` for the
   old exact backoff) and an injectable `sleep`.
+- Image input: images on user messages are sent as `image` blocks (a
+  `base64` or `url` source) before the text, and the provider reports
+  `ModelCapability.imageInput`.
+
 - **Breaking:** structured output schemas are kiso `ObjectSchema`s. Invalid
   replies, tool input and decoder failures throw `SeiseiException` with
   `decodeFailed`, and streamed chunks carry `outputOps` instead of

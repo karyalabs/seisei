@@ -87,6 +87,30 @@ Use `GenerationRequest.conversation(messages: [...])` for several turns.
 provider that cannot honour part of it fails with `unsupportedCapability`
 instead of ignoring it.
 
+## Images
+
+Pass `images` to ask about a photo, a receipt or a screenshot. A
+`GenerationImage` comes from encoded bytes (PNG, JPEG, WebP or GIF; the type
+is read from the bytes) or an `https` URL the provider fetches. A request with
+images requires `ModelCapability.imageInput`, so a router skips providers
+that cannot see them; the on-device Apple and Gemini Nano providers fail with
+`unsupportedCapability`.
+
+```dart
+final receipt = await client.generate(
+  GenerationRequest<Receipt>.structured(
+    prompt: 'Read the merchant and the total.',
+    images: [GenerationImage.bytes(await photo.readAsBytes())],
+    schema: Receipt.schema,
+    fromJson: Receipt.fromJson,
+    privacyPolicy: PrivacyPolicy.cloudAllowed,
+  ),
+);
+```
+
+In a conversation, attach images to a turn with
+`GenerationMessage.user('What changed?', images: [before, after])`.
+
 ## Runs and tools
 
 A run is one model task with tools, from the first request to the final

@@ -1,5 +1,8 @@
 ## Unreleased
 
+- `provider()` accepts images: the Responses provider it builds reports
+  `ModelCapability.imageInput` and sends them as `input_image` parts.
+
 - When the code exchange right after a new registration returns
   `invalid_grant`, authorize once more with the issued client id, as
   OpenAI's guide says.

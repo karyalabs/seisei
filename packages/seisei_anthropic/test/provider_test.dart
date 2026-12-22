@@ -1,6 +1,8 @@
 @TestOn('vm')
 library;
 
+import 'dart:typed_data';
+
 import 'package:seisei/seisei.dart';
 import 'package:seisei_anthropic/seisei_anthropic.dart';
 import 'package:test/test.dart';
@@ -60,6 +62,50 @@ void main() {
         'role': 'user',
         'content': [
           {'type': 'text', 'text': 'Say hi'},
+        ],
+      },
+    ]);
+  });
+
+  test('should send images as image blocks before the text', () async {
+    server.enqueue(
+      FakeReply.json(
+        messageBody([
+          {'type': 'text', 'text': 'a cat'},
+        ]),
+      ),
+    );
+    final jpeg = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0]);
+
+    await provider.generate(
+      GenerationRequest<String>(
+        prompt: 'What is this?',
+        images: [
+          GenerationImage.bytes(jpeg),
+          GenerationImage.url(Uri.parse('https://a.test/cat.png')),
+        ],
+        decode: (raw) => raw! as String,
+        privacyPolicy: PrivacyPolicy.cloudAllowed,
+      ),
+    );
+
+    expect(server.requests.single.body['messages'], [
+      {
+        'role': 'user',
+        'content': [
+          {
+            'type': 'image',
+            'source': {
+              'type': 'base64',
+              'media_type': 'image/jpeg',
+              'data': '/9j/4A==',
+            },
+          },
+          {
+            'type': 'image',
+            'source': {'type': 'url', 'url': 'https://a.test/cat.png'},
+          },
+          {'type': 'text', 'text': 'What is this?'},
         ],
       },
     ]);
