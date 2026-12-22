@@ -91,6 +91,7 @@ const publishedPackagePaths = [
   'seisei_intents_flutter',
   'seisei_openai',
   'seisei_anthropic',
+  'seisei_gemini',
   'seisei_chatgpt',
   'seisei_tagflow',
   'seisei_kata',

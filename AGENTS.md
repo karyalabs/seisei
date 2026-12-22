@@ -14,6 +14,8 @@ packages for typed AI contracts in Flutter apps:
 - `packages/seisei_test`: deterministic fakes and test utilities (pure Dart)
 - `packages/seisei_openai`: OpenAI-compatible HTTP provider (pure Dart; tests
   use a local fake server, never the network)
+- `packages/seisei_gemini`: Google Gemini API provider (pure Dart; tests
+  use `MockClient`, never the network)
 - `packages/seisei_generator`: `build_runner` generator for `@GenerateSchema`
   classes (pure Dart). Its `test/models/*.g.dart` fixtures are committed; run
   `dart run build_runner build` in that package after changing the generator
@@ -100,7 +102,7 @@ CI gates.
   only the chat example on `tagflow_flutter`). Only `seisei_kata` depends
   on `kata`.
 - `seisei` stays free of Flutter and renderer dependencies. So do
-  `seisei_test`, `seisei_openai`, `seisei_apple`, `seisei_intents`,
+  `seisei_test`, `seisei_openai`, `seisei_gemini`, `seisei_apple`, `seisei_intents`,
   `seisei_generator`, `seisei_tagflow` and `seisei_kata`; `tool/check_pure_dart.dart` (run by `validate.dart`)
   enforces it. Flutter plugin code for a provider or bridge goes in a
   `<name>_flutter` package next to the pure-Dart core.
