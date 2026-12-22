@@ -24,6 +24,24 @@
   of its own. `Conversation.sendRequest` takes `tools:` for one turn.
 - **Breaking:** `ModelCapability` is an extension type, so `const` sets of
   capabilities work.
+- **Breaking:** `Run.pendingApprovals` lists the waiting `ToolCall`s instead of
+  their ids. A call whose arguments do not match the tool's schema goes back to
+  the model without asking the user.
+- **Breaking:** `UnsupportedCapabilityException` is no longer `const`. Its
+  message names the provider and what it lacks.
+- **Breaking:** a reply that a content filter left empty fails with `refused`.
+- `RunFailed` carries `isRetryable`, `isQuota` and `retryAfter`, and every
+  `SeiseiException` can carry `retryAfter`, which `RetryPolicy` honours.
+- A cancelled run always reports `cancelled`, even when something else failed at
+  the same moment.
+- Streaming a long structured reply no longer gets slower as it grows. Past the
+  first few lines, partial values come after every 1 to 2 percent of new text.
+- An availability check that throws counts as unavailable, and one that hangs
+  ends with the request's timeout or cancellation.
+- Emulated tools let the model correct bad arguments instead of failing the run,
+  and reach the providers of a router inside `withRetry` or `observe`.
+- Structured output is found when the model writes a sentence around the object.
+  A number too large for a double fails with `decodeFailed`.
 - `Run.cancel` ends the run at once, and no tool starts after it. Tool calls
   in a reply that was cut off are not run. `StepFinished` carries
   `finishReason` and `usage`.
@@ -81,7 +99,7 @@
 - New `Conversation`: chat history with a `Run` per turn (`send`, typed
   `ask`, `sendRequest`), tool turns recorded exactly as the model saw them,
   `retry`, `undo`, `clear`, a `changes` stream, a `maxMessages` context
-  limit that never splits a tool call from its result, and saving as a
+  limit that keeps or drops whole turns, and saving as a
   `seisei.conversation` version 1 envelope (`toJson`,
   `Conversation.fromJson`).
 - New `GenerationMessage.toJson` and strict `GenerationMessage.fromJson`

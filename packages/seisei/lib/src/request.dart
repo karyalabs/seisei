@@ -1,4 +1,5 @@
 import 'package:kiso/kiso.dart';
+import 'package:meta/meta.dart';
 import 'package:seisei/src/cancellation.dart';
 import 'package:seisei/src/capability.dart';
 import 'package:seisei/src/error.dart';
@@ -297,6 +298,20 @@ final class GenerationRequest<T> {
       cancellation: clearCancellation
           ? null
           : cancellation ?? this.cancellation,
+    );
+  }
+
+  /// A copy that hands every raw value to [onRaw] before decoding it.
+  ///
+  /// Written here, where `T` is the type the request was made with. A caller
+  /// may only know it as a supertype, such as `Object?`.
+  @internal
+  GenerationRequest<T> tapDecode(void Function(Object? raw) onRaw) {
+    return copyWith(
+      decode: (raw) {
+        onRaw(raw);
+        return decode(raw);
+      },
     );
   }
 

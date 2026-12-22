@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:meta/meta.dart';
 import 'package:seisei/src/capability.dart';
 import 'package:seisei/src/emulated_tools.dart';
 import 'package:seisei/src/error.dart';
 import 'package:seisei/src/observe.dart';
 import 'package:seisei/src/provider.dart';
+import 'package:seisei/src/provider_availability.dart';
 import 'package:seisei/src/request.dart';
 import 'package:seisei/src/response.dart';
 import 'package:seisei/src/retry.dart';
@@ -112,7 +114,7 @@ final class SeiseiRouter implements SeiseiProvider {
     final available = <ProviderAvailability>[];
     final reasons = <String>[];
     for (final provider in providers) {
-      final availability = await provider.availability();
+      final availability = await checkAvailability(provider);
       if (availability.isAvailable) {
         available.add(availability);
       } else {
@@ -160,6 +162,7 @@ final class SeiseiRouter implements SeiseiProvider {
       } on SeiseiException catch (error) {
         rejection = error;
         onDecision?.call(_rejected(provider, error));
+        if (_stopsRouting(error)) rethrow;
         continue;
       }
       // The provider was asked whether it is available in the meantime.
@@ -206,6 +209,7 @@ final class SeiseiRouter implements SeiseiProvider {
       } on SeiseiException catch (error) {
         rejection = error;
         onDecision?.call(_rejected(provider, error));
+        if (_stopsRouting(error)) rethrow;
         continue;
       }
       // The provider was asked whether it is available in the meantime.
@@ -289,15 +293,6 @@ final class SeiseiRouter implements SeiseiProvider {
     return decisions;
   }
 
-  /// Whether [provider] is a router, also under Seisei's own wrappers.
-  static bool _isRouter(SeiseiProvider provider) => switch (provider) {
-    SeiseiRouter() => true,
-    RetryingProvider(:final inner) ||
-    ObservedProvider(:final inner) ||
-    EmulatedTools(:final inner) => _isRouter(inner),
-    _ => false,
-  };
-
   static bool _stopsRouting(SeiseiException error) {
     return error.code == SeiseiErrorCode.cancelled ||
         error.code == SeiseiErrorCode.refused;
@@ -326,7 +321,7 @@ final class SeiseiRouter implements SeiseiProvider {
     GenerationRequest<T> request, {
     Set<ModelCapability> additional = const {},
   }) async {
-    final availability = await provider.availability();
+    final availability = await checkAvailability(provider, request);
     if (!availability.isAvailable) {
       throw SeiseiException(
         SeiseiErrorCode.providerUnavailable,
@@ -350,7 +345,7 @@ final class SeiseiRouter implements SeiseiProvider {
     );
     // Ahead of the on-device check: which of its providers are available can
     // change before the nested router looks again.
-    if (_isRouter(provider) &&
+    if (isRouter(provider) &&
         request.privacyPolicy != PrivacyPolicy.cloudAllowed &&
         !(allowCloudFallback &&
             request.privacyPolicy == PrivacyPolicy.onDevicePreferred)) {
@@ -400,3 +395,13 @@ final class _Route<T> {
   final GenerationRequest<T> request;
   final String reason;
 }
+
+/// Whether [provider] is a router, also under Seisei's own wrappers.
+@internal
+bool isRouter(SeiseiProvider provider) => switch (provider) {
+  SeiseiRouter() => true,
+  RetryingProvider(:final inner) ||
+  ObservedProvider(:final inner) ||
+  EmulatedTools(:final inner) => isRouter(inner),
+  _ => false,
+};

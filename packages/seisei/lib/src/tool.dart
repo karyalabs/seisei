@@ -129,6 +129,35 @@ final class Tool<I, O> {
     input: input,
   );
 
+  /// The error result for [call] when its arguments do not match [input], or
+  /// `null` when the call can run.
+  ///
+  /// A `Run` checks this before it asks the user to approve a call.
+  ToolResult? check(ToolCall call) {
+    final input = this.input;
+    if (input == null) return null;
+    try {
+      final errors = input.validate(input.dropAbsentNulls(call.arguments));
+      if (errors.isEmpty) return null;
+      return _error(call, {
+        'error': 'invalid_arguments',
+        'details': [for (final error in errors) '$error: ${error.message}'],
+      });
+    } on Object catch (error) {
+      return _failed(call, error);
+    }
+  }
+
+  ToolResult _failed(ToolCall call, Object error) =>
+      _error(call, {'error': 'failed', 'message': '$error'});
+
+  ToolResult _error(ToolCall call, Object? content) => ToolResult(
+    callId: call.id,
+    name: name,
+    content: content,
+    isError: true,
+  );
+
   /// Validates and decodes [call]'s arguments, runs the handler and returns
   /// the result for the model.
   ///
@@ -136,39 +165,22 @@ final class Tool<I, O> {
   /// and output that is not JSON-compatible
   /// come back as a [ToolResult] with [ToolResult.isError] set.
   Future<ToolResult> invoke(ToolCall call) async {
+    if (check(call) case final error?) return error;
     try {
-      final input = this.input;
-      final arguments = input == null
-          ? call.arguments
-          : input.dropAbsentNulls(call.arguments)! as Map<String, Object?>;
-      final errors = input?.validate(arguments) ?? const [];
-      if (errors.isNotEmpty) {
-        return ToolResult(
-          callId: call.id,
-          name: name,
-          content: {
-            'error': 'invalid_arguments',
-            'details': [
-              for (final error in errors) '$error: ${error.message}',
-            ],
-          },
-          isError: true,
-        );
-      }
-      final output = await _handler(_decode(arguments));
+      final arguments =
+          input?.dropAbsentNulls(call.arguments) ?? call.arguments;
+      final output = await _handler(
+        _decode(arguments as Map<String, Object?>),
+      );
       final encode = _encode;
-      final content = encode == null ? output : encode(output);
-      // Fails here, where the model hears of it, rather than when the
-      // result is sent or a chat is saved.
-      jsonEncode(content);
+      // Keeps the JSON itself, so that the model, the log and a saved chat all
+      // have the same result, whatever the app does with its object later.
+      final content = jsonDecode(
+        jsonEncode(encode == null ? output : encode(output)),
+      );
       return ToolResult(callId: call.id, name: name, content: content);
     } on Object catch (error) {
-      return ToolResult(
-        callId: call.id,
-        name: name,
-        content: {'error': 'failed', 'message': '$error'},
-        isError: true,
-      );
+      return _failed(call, error);
     }
   }
 }

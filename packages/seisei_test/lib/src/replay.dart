@@ -79,13 +79,19 @@ final class ReplayProvider implements SeiseiProvider {
       // The run ended in the generation after its last finished step.
       if (failure != null && step == lastFinished + 1) {
         throw switch (failure) {
-          RunFailed(code: .rateLimited, :final message) => RateLimitedException(
-            message,
-          ),
-          RunFailed(:final code, :final message) => SeiseiException(
-            code,
-            message,
-          ),
+          RunFailed(
+            code: .rateLimited,
+            :final message,
+            :final isQuota,
+            :final retryAfter,
+          ) =>
+            RateLimitedException(
+              message,
+              isQuota: isQuota,
+              retryAfter: retryAfter,
+            ),
+          RunFailed(:final code, :final message, :final retryAfter) =>
+            SeiseiException(code, message, retryAfter: retryAfter),
         };
       }
       throw StateError('The log has no step $step to replay.');

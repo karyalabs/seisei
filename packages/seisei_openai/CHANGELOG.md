@@ -1,5 +1,6 @@
 ## Unreleased
 
+- A tool call without an id, as some local servers send, gets a unique one.
 - When a server puts the HTTP status in the error's `code`, as llama.cpp does,
   its `type` is read instead, so a prompt that is too long for llama.cpp is
   `contextLengthExceeded`.

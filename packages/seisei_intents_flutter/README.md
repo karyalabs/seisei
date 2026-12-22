@@ -8,10 +8,8 @@ generated Swift App Intents to Dart handlers in a running Flutter engine.
 `generate_apple_intents` code generator; this package holds everything that
 needs Flutter.
 
-```sh
-flutter pub add seisei_intents:^0.3.0-dev.0 \
-  seisei_intents_flutter:^0.3.0-dev.0
-```
+Until 1.0 is on pub.dev, add `seisei_intents` and `seisei_intents_flutter` from git, as
+[Install from git](../../README.md#install-from-git) shows.
 
 ## Runtime bridge
 

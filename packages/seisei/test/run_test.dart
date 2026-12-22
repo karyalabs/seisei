@@ -325,6 +325,91 @@ void main() {
     await expectLater(run.result, throwsSeiseiError(SeiseiErrorCode.cancelled));
     expect(_saved, isEmpty);
   });
+
+  test('should run when the app only knows the result as Object?', () async {
+    Future<Object?> follow(Run<Object?> run) => run.result;
+    final client = SeiseiClient(
+      provider: ScriptedProvider(
+        id: 'model',
+        replies: const [ScriptedReply.value('Hi.')],
+      ),
+    );
+
+    // Dart infers Run<Object?> here, around a request for a String.
+    expect(await follow(client.run(GenerationRequest.text('Hi'))), 'Hi.');
+  });
+
+  test('should send bad arguments back without asking for approval', () async {
+    final run = SeiseiClient(
+      provider: ScriptedProvider(
+        id: 'model',
+        replies: const [
+          ScriptedReply.toolCalls([
+            ToolCall(id: 'a', name: 'save', arguments: {'town': 'Pune'}),
+          ]),
+          ScriptedReply.value('Sorry.'),
+        ],
+      ),
+    ).run(_request(), tools: [_save]);
+
+    expect(await run.result, 'Sorry.');
+    expect(run.log.events.whereType<ApprovalNeeded>(), isEmpty);
+    expect(
+      run.log.events.whereType<ToolFinished>().single.result.contentText,
+      contains('invalid_arguments'),
+    );
+  });
+
+  test('should report a cancel even when the provider failed first', () async {
+    final run = SeiseiClient(
+      provider: ScriptedProvider(
+        id: 'model',
+        replies: const [
+          ScriptedReply.error(
+            SeiseiException(SeiseiErrorCode.network, 'lost'),
+            deltas: ['Hel'],
+          ),
+        ],
+      ),
+    ).run(_request());
+    run.events.listen((event) {
+      if (event is TextDelta) run.cancel();
+    });
+
+    await expectLater(run.result, throwsSeiseiError(SeiseiErrorCode.cancelled));
+  });
+
+  test('should say in the log what the user can do about a failure', () async {
+    final run = SeiseiClient(
+      provider: ScriptedProvider(
+        id: 'model',
+        replies: const [
+          ScriptedReply.error(
+            RateLimitedException('Slow.', retryAfter: Duration(seconds: 9)),
+          ),
+        ],
+      ),
+    ).run(_request());
+    await expectLater(run.result, throwsA(isA<RateLimitedException>()));
+
+    final saved = RunLog.fromJson(run.log.toJson());
+    final failed = saved.events.last as RunFailed;
+    expect(failed.retryAfter, const Duration(seconds: 9));
+    expect(failed.isRetryable, isTrue);
+  });
+
+  test('should record a tool result as it was, not as it becomes', () async {
+    final items = ['x'];
+    final result = await Tool.json(
+      name: 'list',
+      description: 'Lists items.',
+      effect: Effect.read,
+      handler: (_) => items,
+    ).invoke(_call('a', 'list'));
+    items.add('later');
+
+    expect(result.content, ['x']);
+  });
 }
 
 /// Streams one final chunk.

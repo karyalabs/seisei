@@ -39,12 +39,12 @@ sealed class RunEvent {
       ),
       'tool_requested' => ToolRequested(
         step: step(),
-        call: _at('/call', () => ToolCall.fromJson(_read(json, 'call'))),
+        call: _nested(json, 'call', ToolCall.fromJson),
         effect: _effect(json),
       ),
       'approval_needed' => ApprovalNeeded(
         step: step(),
-        call: _at('/call', () => ToolCall.fromJson(_read(json, 'call'))),
+        call: _nested(json, 'call', ToolCall.fromJson),
         effect: _effect(json),
       ),
       'approval_decided' => ApprovalDecided(
@@ -55,15 +55,17 @@ sealed class RunEvent {
       ),
       'tool_finished' => ToolFinished(
         step: step(),
-        result: _at(
-          '/result',
-          () => ToolResult.fromJson(_read(json, 'result')),
-        ),
+        result: _nested(json, 'result', ToolResult.fromJson),
       ),
       'run_finished' => RunFinished(output: json['output']),
       'run_failed' => RunFailed(
         code: _errorCode(json),
         message: _read(json, 'message'),
+        isQuota: _read<bool?>(json, 'isQuota') ?? false,
+        retryAfter: switch (_read<int?>(json, 'retryAfterMs')) {
+          final ms? => Duration(milliseconds: ms),
+          null => null,
+        },
       ),
       _ => throw DecodeException(
         'Unknown run event type "$type".',
@@ -315,13 +317,27 @@ final class RunFinished extends RunEvent {
 /// cancel.
 final class RunFailed extends RunEvent {
   /// Creates a failure record.
-  const RunFailed({required this.code, required this.message});
+  const RunFailed({
+    required this.code,
+    required this.message,
+    this.isQuota = false,
+    this.retryAfter,
+  });
 
   /// Why the run failed.
   final SeiseiErrorCode code;
 
-  /// What went wrong, for logs.
+  /// What went wrong, for logs. Word what the user reads from [code].
   final String message;
+
+  /// Whether an allowance is used up. See [RateLimitedException.isQuota].
+  final bool isQuota;
+
+  /// How long the provider asked the app to wait, when it said.
+  final Duration? retryAfter;
+
+  /// Whether trying again later may work. See [SeiseiException.isRetryable].
+  bool get isRetryable => !isQuota && SeiseiException(code, '').isRetryable;
 
   @override
   String get type => 'run_failed';
@@ -331,6 +347,8 @@ final class RunFailed extends RunEvent {
     'type': type,
     'code': code.name,
     'message': message,
+    if (isQuota) 'isQuota': true,
+    'retryAfterMs': ?retryAfter?.inMilliseconds,
   };
 }
 
@@ -404,6 +422,12 @@ T _at<T>(String path, T Function() decode) {
     );
   }
 }
+
+T _nested<T>(
+  Map<String, Object?> json,
+  String key,
+  T Function(Map<String, Object?> json) decode,
+) => _at('/$key', () => decode(_map(json[key])));
 
 List<T> _list<T>(
   Map<String, Object?> json,

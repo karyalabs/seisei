@@ -282,6 +282,7 @@ void main() {
       capabilities: const {
         ModelCapability.streaming,
         ModelCapability.imageInput,
+        ModelCapability.onDeviceInference,
       },
     );
     final chat = Conversation(SeiseiClient(provider: provider));
@@ -293,4 +294,27 @@ void main() {
     expect(provider.requests.single.messages.single.images, hasLength(1));
     expect(chat.history.first.images, hasLength(1));
   });
+
+  test(
+    'should keep a turn of several messages whole or leave it out',
+    () async {
+      final (chat, provider) = _chat([
+        const ScriptedReply.value('A.'),
+        const ScriptedReply.value('Ok.'),
+      ], maxMessages: 3);
+      await chat
+          .sendRequest(
+            GenerationRequest<String>.conversation(
+              messages: [_user('Context'), _user('Question')],
+              decode: GenerationRequest.decodeAsText,
+            ),
+          )
+          .result;
+      await chat.send('Next').result;
+
+      expect(provider.requests.last.messages, [_user('Next')]);
+      await chat.close();
+      expect(() => chat.send('Late'), throwsStateError);
+    },
+  );
 }

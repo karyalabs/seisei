@@ -13,13 +13,32 @@ final class PartialJsonParser {
   bool _failed = false;
   Object? _root;
 
+  /// Whether the whole value has been read. Later text adds nothing.
+  bool get isDone => _stack.isEmpty && _root != null;
+
   /// Consumes one delta and returns the current preview, if available.
   Object? add(String delta) {
-    if (_failed) return null;
+    write(delta);
+    return preview();
+  }
+
+  /// Consumes one delta without building a preview.
+  void write(String delta) {
+    if (_failed) return;
     try {
       for (var i = 0; i < delta.length; i++) {
         _consume(delta[i]);
       }
+    } on FormatException {
+      _failed = true;
+    }
+  }
+
+  /// The value read so far, or `null` when there is none or the text is not
+  /// JSON. It costs as much as the part of the value that is still open.
+  Object? preview() {
+    if (_failed) return null;
+    try {
       if (_stack.isEmpty) return _root;
       var child = _previewToken();
       for (final frame in _stack.reversed) {
@@ -67,7 +86,7 @@ final class PartialJsonParser {
         _token.write(c);
         return;
       }
-      _stack.last.commit(jsonDecode(_takeToken()));
+      _stack.last.commit(_literal(_takeToken()));
     }
     if (space) return;
     if (_stack.isEmpty) {
@@ -128,8 +147,16 @@ final class PartialJsonParser {
     }
     // Keep the last complete number while waiting for fractional or
     // exponent digits.
-    return jsonDecode(text.replaceFirst(_unfinishedNumber, ''));
+    return _literal(text.replaceFirst(_unfinishedNumber, ''));
   }
+}
+
+/// Decodes a number, boolean or null. A number too large for a double cannot
+/// be written as JSON again, so it is an error.
+Object? _literal(String text) {
+  final value = jsonDecode(text);
+  if (value is double && !value.isFinite) throw const FormatException();
+  return value;
 }
 
 final _unfinishedNumber = RegExp(r'(?:\.|[eE][+-]?)$');

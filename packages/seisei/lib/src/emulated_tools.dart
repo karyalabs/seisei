@@ -6,10 +6,13 @@ import 'package:kiso/kiso.dart';
 import 'package:seisei/src/capability.dart';
 import 'package:seisei/src/error.dart';
 import 'package:seisei/src/message.dart';
+import 'package:seisei/src/observe.dart';
 import 'package:seisei/src/output.dart';
 import 'package:seisei/src/provider.dart';
+import 'package:seisei/src/provider_availability.dart';
 import 'package:seisei/src/request.dart';
 import 'package:seisei/src/response.dart';
+import 'package:seisei/src/retry.dart';
 import 'package:seisei/src/router.dart';
 import 'package:seisei/src/tool.dart';
 
@@ -82,8 +85,8 @@ final class EmulatedTools implements SeiseiProvider {
     switch (plan) {
       case _PassThrough(:final request):
         return inner.generate(request);
-      case _Emulate(:final stepRequest):
-        final response = await inner.generate(stepRequest);
+      case _Emulate(:final step, :final stepRequest):
+        final response = await _generateStep(step, stepRequest);
         return response.value.toResponse(response);
     }
   }
@@ -107,23 +110,28 @@ final class EmulatedTools implements SeiseiProvider {
           }
           yield GenerationChunk<T>.done(response);
         }
-      case _Emulate(:final stepRequest, :final streams):
+      case _Emulate(:final step, :final stepRequest, :final streams):
         GenerationResponse<_Step<T>>? last;
         if (streams) {
-          await for (final chunk in inner.stream(stepRequest)) {
-            if (!chunk.isDone) continue;
-            final step = chunk.value;
-            if (step == null) continue;
-            last = GenerationResponse<_Step<T>>(
-              value: step,
-              providerId: chunk.providerId,
-              finishReason: chunk.finishReason,
-              usage: chunk.usage,
-              rawValue: chunk.rawValue,
-            );
+          try {
+            await for (final chunk in inner.stream(stepRequest)) {
+              if (!chunk.isDone) continue;
+              final value = chunk.value;
+              if (value == null) continue;
+              last = GenerationResponse<_Step<T>>(
+                value: value,
+                providerId: chunk.providerId,
+                finishReason: chunk.finishReason,
+                usage: chunk.usage,
+                rawValue: chunk.rawValue,
+              );
+            }
+          } on SeiseiException catch (error) {
+            last = _recover(step, error);
+            if (last == null) rethrow;
           }
         } else {
-          last = await inner.generate(stepRequest);
+          last = await _generateStep(step, stepRequest);
         }
         if (last == null) {
           throw SeiseiException(
@@ -143,8 +151,37 @@ final class EmulatedTools implements SeiseiProvider {
     }
   }
 
+  Future<GenerationResponse<_Step<T>>> _generateStep<T>(
+    _StepFormat step,
+    GenerationRequest<_Step<T>> request,
+  ) async {
+    try {
+      return await inner.generate(request);
+    } on SeiseiException catch (error) {
+      if (_recover<T>(step, error) case final recovered?) return recovered;
+      rethrow;
+    }
+  }
+
+  /// A step that failed only because its tool arguments break the tool's
+  /// schema still names a call. Passing it on lets the run tell the model what
+  /// was wrong, as it does with native tool calls.
+  GenerationResponse<_Step<T>>? _recover<T>(
+    _StepFormat step,
+    SeiseiException error,
+  ) {
+    if (error.code != SeiseiErrorCode.decodeFailed) return null;
+    final call = step.callIn(error.source);
+    if (call == null) return null;
+    return GenerationResponse(
+      value: _Step<T>.call(call),
+      providerId: inner.id,
+      rawValue: error.source,
+    );
+  }
+
   Future<_Plan<T>> _plan<T>(GenerationRequest<T> request) async {
-    final available = await inner.availability();
+    final available = await checkAvailability(inner, request);
     final capabilities = available.capabilities;
     final streams = capabilities.contains(ModelCapability.streaming);
     if (!available.isAvailable) return _PassThrough(request, streams: streams);
@@ -183,7 +220,7 @@ final class EmulatedTools implements SeiseiProvider {
       timeout: request.timeout,
       cancellation: request.cancellation,
     );
-    return _Emulate(stepRequest, streams: streams);
+    return _Emulate(step, stepRequest, streams: streams);
   }
 
   /// Writes [messages] as one user message holding the whole conversation,
@@ -229,7 +266,8 @@ extension EmulatedToolsProvider on SeiseiProvider {
   /// This provider with tool calling and conversations emulated over its
   /// structured output. See [EmulatedTools].
   ///
-  /// A `SeiseiRouter` comes back with each of its providers wrapped.
+  /// A `SeiseiRouter` comes back with each of its providers wrapped, also
+  /// when it is inside `withRetry` or `observe`.
   SeiseiProvider withEmulatedTools() => switch (this) {
     final EmulatedTools wrapped => wrapped,
     final SeiseiRouter router => SeiseiRouter(
@@ -238,6 +276,10 @@ extension EmulatedToolsProvider on SeiseiProvider {
       allowCloudFallback: router.allowCloudFallback,
       onDecision: router.onDecision,
     ),
+    RetryingProvider(:final inner, :final policy) when isRouter(inner) =>
+      RetryingProvider(inner.withEmulatedTools(), policy),
+    ObservedProvider(:final inner, :final onEvent) when isRouter(inner) =>
+      ObservedProvider(inner.withEmulatedTools(), onEvent),
     _ => EmulatedTools(this),
   };
 }
@@ -290,8 +332,9 @@ final class _PassThrough<T> extends _Plan<T> {
 }
 
 final class _Emulate<T> extends _Plan<T> {
-  _Emulate(this.stepRequest, {required this.streams});
+  _Emulate(this.step, this.stepRequest, {required this.streams});
 
+  final _StepFormat step;
   final GenerationRequest<_Step<T>> stepRequest;
   final bool streams;
 }
@@ -378,6 +421,24 @@ final class _StepFormat {
   final _arguments = <String, _ToolArguments>{};
   late final ObjectSchema schema;
   late final String instructions;
+
+  /// The tool call in [raw], a step that does not match [schema], or `null`
+  /// when it holds none.
+  ToolCall? callIn(Object? raw) {
+    if (raw case {'step': final Map<Object?, Object?> step}) {
+      final arguments = _arguments[step['action']];
+      if (arguments == null || arguments.asText) return null;
+      return switch (step['arguments']) {
+        final Map<Object?, Object?> given => ToolCall(
+          id: _newCallId(),
+          name: step['action']! as String,
+          arguments: given.cast<String, Object?>(),
+        ),
+        _ => null,
+      };
+    }
+    return null;
+  }
 
   _Step<T> decode<T>(Object? raw, GenerationRequest<T> request) {
     final step = schema.checkOutput(raw)['step']! as Map;
@@ -540,6 +601,7 @@ Schema? _fromJsonSchema(Object? json, String name) {
       if (properties.isEmpty && json['additionalProperties'] != false) {
         return null;
       }
+      if (!requiredNames.every(properties.containsKey)) return null;
       final required = <String, Schema>{};
       final optional = <String, Schema>{};
       for (final MapEntry(:key, :value) in properties.entries) {

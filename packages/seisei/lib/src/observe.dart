@@ -48,6 +48,9 @@ final class ProviderRequestStarted extends ProviderEvent {
 
   /// The request as sent. Its type argument is erased to `Object?`.
   final GenerationRequest<Object?> request;
+
+  @override
+  String toString() => 'ProviderRequestStarted(#$requestId $providerId)';
 }
 
 /// A request finished with a response or a completed stream.
@@ -71,6 +74,11 @@ final class ProviderRequestFinished extends ProviderEvent {
 
   /// Why the model stopped, when the provider said.
   final FinishReason? finishReason;
+
+  @override
+  String toString() =>
+      'ProviderRequestFinished(#$requestId $providerId, '
+      '${latency.inMilliseconds} ms, ${finishReason?.name}, $usage)';
 }
 
 /// A request failed, or a listener cancelled its stream.
@@ -90,6 +98,11 @@ final class ProviderRequestFailed extends ProviderEvent {
   /// What went wrong. A listener that cancels a stream shows up as
   /// [SeiseiErrorCode.cancelled].
   final SeiseiException error;
+
+  @override
+  String toString() =>
+      'ProviderRequestFailed(#$requestId $providerId, '
+      '${latency.inMilliseconds} ms, $error)';
 }
 
 /// Receives each [ProviderEvent] of an [ObservedProvider].

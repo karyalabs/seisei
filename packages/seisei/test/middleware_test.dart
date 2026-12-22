@@ -260,11 +260,31 @@ void main() {
 
     await expectLater(client.stream(_request()).toList(), throwsStateError);
   });
+
+  test('should give up on an availability check that never ends', () async {
+    final provider = _StalledProvider(checksForever: true);
+    final request = _request().copyWith(
+      timeout: const Duration(milliseconds: 20),
+    );
+
+    for (final wrapped in [
+      SeiseiRouter([provider]),
+      provider.withEmulatedTools(),
+    ]) {
+      await expectLater(
+        wrapped.generate(request),
+        throwsSeiseiError(SeiseiErrorCode.timeout),
+      );
+    }
+  });
 }
 
 /// Never answers and ignores the request's timeout and cancellation.
 final class _StalledProvider implements SeiseiProvider {
-  _StalledProvider({this.error});
+  _StalledProvider({this.error, this.checksForever = false});
+
+  /// Whether the availability check never ends either.
+  final bool checksForever;
 
   /// Thrown by [stream] right away, when set.
   final Error? error;
@@ -274,10 +294,12 @@ final class _StalledProvider implements SeiseiProvider {
   String get id => 'stalled';
 
   @override
-  Future<ProviderAvailability> availability() async =>
-      const ProviderAvailability.available(
-        capabilities: {ModelCapability.streaming},
-      );
+  Future<ProviderAvailability> availability() async {
+    if (checksForever) await Completer<void>().future;
+    return const ProviderAvailability.available(
+      capabilities: {ModelCapability.streaming},
+    );
+  }
 
   @override
   Future<GenerationResponse<T>> generate<T>(GenerationRequest<T> request) =>

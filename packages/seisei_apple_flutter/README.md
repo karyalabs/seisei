@@ -13,10 +13,8 @@ Flutter.
 Foundation Models needs iOS 26 or macOS 26 on a device with Apple
 Intelligence turned on.
 
-```sh
-flutter pub add seisei:^0.3.0-dev.0 seisei_apple:^0.3.0-dev.0 \
-  seisei_apple_flutter:^0.3.0-dev.0
-```
+Until 1.0 is on pub.dev, add `seisei`, `seisei_apple` and `seisei_apple_flutter` from git, as
+[Install from git](../../README.md#install-from-git) shows.
 
 <!-- readme-snippet: check -->
 ```dart

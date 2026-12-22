@@ -21,6 +21,7 @@ ScriptedProvider _onDevice(List<ScriptedReply> replies) => ScriptedProvider(
   capabilities: {
     ModelCapability.structuredGeneration,
     ModelCapability.streaming,
+    ModelCapability.onDeviceInference,
   },
 );
 
@@ -225,5 +226,33 @@ void main() {
     expect(received, [
       {'level': 'info'},
     ]);
+  });
+
+  test('should let the model correct arguments that break the schema, under '
+      'any wrapper', () async {
+    final inner = _onDevice(const [
+      ScriptedReply.value({
+        'step': {
+          'action': 'weather',
+          'arguments': {'town': 'Oslo'},
+        },
+      }),
+      ScriptedReply.value({
+        'step': {'action': 'answer', 'answer': 'Which city?'},
+      }),
+    ]);
+    final provider = SeiseiRouter([
+      inner,
+    ]).withRetry().observe((_) {}).withEmulatedTools();
+    final run = SeiseiClient(provider: provider).run(
+      GenerationRequest.text(
+        'Weather?',
+        privacyPolicy: PrivacyPolicy.cloudAllowed,
+      ),
+      tools: [_weather],
+    );
+
+    expect(await run.result, 'Which city?');
+    expect(inner.requests.last.prompt, contains('invalid_arguments'));
   });
 }

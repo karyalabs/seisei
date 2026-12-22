@@ -104,6 +104,14 @@ final class GenerationImage {
   factory GenerationImage.fromJson(Map<String, Object?> json) {
     final isUrl = json.containsKey('url');
     (isUrl ? _urlSchema : _bytesSchema).check(json);
+    if (json['mimeType'] case final String type
+        when !supportedMimeTypes.contains(_normalize(type))) {
+      throw DecodeException(
+        'Unsupported image type "$type".',
+        path: '/mimeType',
+        source: json,
+      );
+    }
     final path = isUrl ? '/url' : '/data';
     try {
       return isUrl

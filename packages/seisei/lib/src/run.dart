@@ -135,7 +135,8 @@ final class Run<T> {
   late final _abort = GenerationAbort(cancellation: _cancellation);
   final _result = Completer<T>();
   final _events = <RunEvent>[];
-  final _pending = <String, Completer<ApprovalDecision>>{};
+  final _pending =
+      <String, ({ToolCall call, Completer<ApprovalDecision> decision})>{};
   var _changed = Completer<void>();
 
   /// Every event so far, then each new one until the run ends.
@@ -164,8 +165,9 @@ final class Run<T> {
   /// The run so far, ready to save as JSON or replay in a test.
   RunLog get log => RunLog(List.of(_events));
 
-  /// Calls waiting for [decide], by call id.
-  Set<String> get pendingApprovals => Set.unmodifiable(_pending.keys);
+  /// Calls waiting for [decide], oldest first.
+  List<ToolCall> get pendingApprovals =>
+      List.unmodifiable([for (final waiting in _pending.values) waiting.call]);
 
   /// Answers the [ApprovalNeeded] event for [callId].
   ///
@@ -174,7 +176,7 @@ final class Run<T> {
   bool decide(String callId, ApprovalDecision decision) {
     final pending = _pending.remove(callId);
     if (pending == null) return false;
-    pending.complete(decision);
+    pending.decision.complete(decision);
     return true;
   }
 
@@ -187,7 +189,9 @@ final class Run<T> {
     if (isDone) return;
     _cancellation.cancel();
     for (final pending in _pending.values) {
-      pending.complete(const ApprovalDecision.deny(reason: 'cancelled'));
+      pending.decision.complete(
+        const ApprovalDecision.deny(reason: 'cancelled'),
+      );
     }
     _pending.clear();
   }
@@ -264,12 +268,7 @@ final class Run<T> {
   Future<_StepReply> _generate(int step) async {
     _throwIfCancelled();
     Object? output;
-    final request = _request.copyWith(
-      decode: (raw) {
-        output = raw;
-        return _request.decode(raw);
-      },
-    );
+    final request = _request.tapDecode((raw) => output = raw);
     final text = StringBuffer();
     var toolCalls = const <ToolCall>[];
     GenerationChunk<T>? last;
@@ -291,8 +290,9 @@ final class Run<T> {
       chunks.cancel().ignore();
     }
     toolCalls = last?.toolCalls ?? toolCalls;
-    // A preview of a structured answer the model gave up to call tools.
-    if (toolCalls.isNotEmpty && request.schema != null) output = null;
+    // Not an answer: a preview the model gave up on, or text beside the calls,
+    // which the events already have as deltas.
+    if (toolCalls.isNotEmpty) output = null;
     _emit(
       StepFinished(
         step: step,
@@ -325,6 +325,11 @@ final class Run<T> {
       return result;
     }
     _emit(ToolRequested(step: step, call: call, effect: tool.effect));
+    // Nobody should be asked to approve a call that cannot run.
+    if (tool.check(call) case final error?) {
+      _emit(ToolFinished(step: step, result: error));
+      return error;
+    }
 
     final decision = await _approve(step, call, tool.effect);
     if (decision != null) {
@@ -366,7 +371,7 @@ final class Run<T> {
     }
     if (!_policy.ask.contains(effect)) return null;
     final decision = Completer<ApprovalDecision>();
-    _pending[call.id] = decision;
+    _pending[call.id] = (call: call, decision: decision);
     _emit(ApprovalNeeded(step: step, call: call, effect: effect));
     final answer = await decision.future;
     _throwIfCancelled();
@@ -388,8 +393,24 @@ final class Run<T> {
     _changed.complete();
   }
 
-  void _fail(SeiseiException error) {
-    _emit(RunFailed(code: error.code, message: error.message));
+  void _fail(SeiseiException cause) {
+    // Whatever stopped first, the app asked for this.
+    final error =
+        _cancellation.isCancelled && cause.code != SeiseiErrorCode.cancelled
+        ? SeiseiException(
+            SeiseiErrorCode.cancelled,
+            'The run was cancelled.',
+            source: cause,
+          )
+        : cause;
+    _emit(
+      RunFailed(
+        code: error.code,
+        message: error.message,
+        isQuota: error is RateLimitedException && error.isQuota,
+        retryAfter: error.retryAfter,
+      ),
+    );
     _result.completeError(error);
     _changed.complete();
   }

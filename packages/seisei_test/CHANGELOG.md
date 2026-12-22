@@ -1,5 +1,6 @@
 ## Unreleased
 
+- `ReplayProvider` keeps a recorded failure's `isQuota` and `retryAfter`.
 - **Breaking:** `FakeProvider` and `ScriptedProvider` refuse what a real provider
   refuses: any request while unavailable, `stream` without the `streaming`
   capability, and, without `onDeviceInference`, a request that may not leave the

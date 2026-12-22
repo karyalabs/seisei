@@ -83,6 +83,11 @@ final class HttpFailure {
         source: source ?? body,
       );
     }
-    return SeiseiException(resolved, message, source: source ?? body);
+    return SeiseiException(
+      resolved,
+      message,
+      retryAfter: retryAfter ?? this.retryAfter,
+      source: source ?? body,
+    );
   }
 }

@@ -38,7 +38,7 @@ enum SeiseiErrorCode {
   unauthorized,
 
   /// The provider is rate limiting this app. See
-  /// [RateLimitedException.retryAfter].
+  /// [SeiseiException.retryAfter] and [RateLimitedException.isQuota].
   rateLimited,
 
   /// The request took longer than `GenerationRequest.timeout`, or the
@@ -63,7 +63,12 @@ enum SeiseiErrorCode {
 /// Base exception for Seisei failures.
 base class SeiseiException implements Exception {
   /// Creates a Seisei exception.
-  const SeiseiException(this.code, this.message, {this.source});
+  const SeiseiException(
+    this.code,
+    this.message, {
+    this.source,
+    this.retryAfter,
+  });
 
   /// Stable error code.
   final SeiseiErrorCode code;
@@ -73,6 +78,9 @@ base class SeiseiException implements Exception {
 
   /// Raw failing value or underlying error.
   final Object? source;
+
+  /// How long the provider asked the app to wait, when it said.
+  final Duration? retryAfter;
 
   /// Whether the same request may succeed later without a change: a rate
   /// limit, a timeout, no connection or an unavailable provider.
@@ -88,13 +96,24 @@ base class SeiseiException implements Exception {
 /// Thrown when capabilities are not supported.
 final class UnsupportedCapabilityException extends SeiseiException {
   /// Creates an unsupported capability exception.
-  const UnsupportedCapabilityException({
+  UnsupportedCapabilityException({
     required this.providerId,
     required this.unsupportedCapabilities,
   }) : super(
          SeiseiErrorCode.unsupportedCapability,
-         'Provider does not support the requested capabilities.',
+         _explain(providerId, unsupportedCapabilities),
        );
+
+  static String _explain(String providerId, Set<ModelCapability> missing) {
+    final names = [for (final capability in missing) capability.id].join(', ');
+    final hint =
+        missing.contains(ModelCapability.toolCalling) ||
+            missing.contains(ModelCapability.multiTurn)
+        ? ' withEmulatedTools() adds tools and conversations to a provider '
+              'with structured output.'
+        : '';
+    return '"$providerId" does not support $names.$hint';
+  }
 
   /// Provider that rejected the request.
   final String providerId;
@@ -141,13 +160,10 @@ final class RateLimitedException extends SeiseiException {
   /// Creates a rate limit failure.
   const RateLimitedException(
     String message, {
-    this.retryAfter,
     this.isQuota = false,
     super.source,
+    super.retryAfter,
   }) : super(SeiseiErrorCode.rateLimited, message);
-
-  /// How long the provider asked the app to wait, when it said.
-  final Duration? retryAfter;
 
   /// Whether an allowance is used up, such as a plan's share, a daily quota
   /// or prepaid credit, rather than requests coming too fast.

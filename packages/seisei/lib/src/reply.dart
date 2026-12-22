@@ -27,7 +27,7 @@ extension ReplyDecoding<T> on GenerationRequest<T> {
   ///   [FinishReason.length] and the reply calls tools, since the arguments
   ///   may be cut off, or has no text at all;
   /// - with [SeiseiErrorCode.refused] when a content filter stopped a reply
-  ///   that calls tools.
+  ///   that calls tools or has no text.
   GenerationResponse<T> buildResponse({
     required String providerId,
     required String? text,
@@ -49,10 +49,12 @@ extension ReplyDecoding<T> on GenerationRequest<T> {
         source: rawValue,
       );
     }
-    if (finishReason == FinishReason.contentFilter && hasCalls) {
+    if (finishReason == FinishReason.contentFilter && (hasCalls || !hasText)) {
       throw SeiseiException(
         SeiseiErrorCode.refused,
-        'A content filter stopped the reply while it was calling tools.',
+        hasCalls
+            ? 'A content filter stopped the reply while it was calling tools.'
+            : 'A content filter blocked the reply.',
         source: rawValue,
       );
     }
@@ -79,8 +81,9 @@ extension ReplyDecoding<T> on GenerationRequest<T> {
 
   /// Decodes a reply the provider has as [text].
   ///
-  /// With a [schema] the text is parsed as JSON first, without the code
-  /// fence some models put around it. Pass the reply's
+  /// With a [schema] the text is parsed as JSON first. Models without
+  /// constrained output may put a code fence or a sentence around the object;
+  /// only the object counts. Pass the reply's
   /// [finishReason]: a reply that hit the output limit and cannot be decoded
   /// fails with [SeiseiErrorCode.truncated] instead of
   /// [SeiseiErrorCode.decodeFailed].
@@ -134,7 +137,7 @@ extension ReplyDecoding<T> on GenerationRequest<T> {
 
   Object? _parse(String? text) {
     try {
-      return jsonDecode(_withoutFence(text ?? ''));
+      return _decodeObject(text ?? '');
     } on FormatException catch (error) {
       throw SeiseiException(
         SeiseiErrorCode.decodeFailed,
@@ -146,10 +149,30 @@ extension ReplyDecoding<T> on GenerationRequest<T> {
   }
 }
 
-/// The content of [text] when it is one Markdown code block, or [text].
-String _withoutFence(String text) => _fenced.firstMatch(text)?.group(1) ?? text;
+/// The JSON in [text], or else in its outermost braces.
+Object? _decodeObject(String text) {
+  try {
+    return _decodeJson(text);
+  } on FormatException {
+    final start = text.indexOf('{');
+    final end = text.lastIndexOf('}');
+    if (start < 0 || end < start) rethrow;
+    try {
+      return _decodeJson(text.substring(start, end + 1));
+    } on FormatException {
+      // The first error is about the reply as the model wrote it.
+    }
+    rethrow;
+  }
+}
 
-final _fenced = RegExp(r'^\s*```\w*\s*\n([\s\S]*?)\n?\s*```\s*$');
+/// Decodes [text] and rejects numbers too large for a double, which Dart
+/// reads as infinity and cannot write as JSON again.
+Object? _decodeJson(String text) {
+  final json = jsonDecode(text);
+  if (!isJson(json)) throw const FormatException('A number is out of range.');
+  return json;
+}
 
 /// Reads the arguments of a call to [tool] from the JSON text [source] a
 /// model wrote. Empty text means no arguments.
@@ -164,7 +187,7 @@ JsonMap parseToolArguments(
 }) {
   if (source.trim().isEmpty) return const {};
   try {
-    if (jsonDecode(source) case final JsonMap arguments) return arguments;
+    if (_decodeJson(source) case final JsonMap arguments) return arguments;
   } on FormatException catch (error) {
     if (finishReason == FinishReason.length) {
       throw SeiseiException(

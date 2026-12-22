@@ -244,9 +244,7 @@ final class Conversation {
     GenerationRequest<T> request, {
     List<Tool<Object?, Object?>> tools = const [],
   }) {
-    if (isBusy) {
-      throw StateError('A turn is already in progress.');
-    }
+    _checkIdle();
     Run<T> start(
       List<GenerationMessage> context,
       CancellationToken? cancellation,
@@ -274,9 +272,7 @@ final class Conversation {
   /// for [send] and for turns restored from JSON). Throws a [StateError]
   /// while [isBusy] or when there is no turn to retry.
   Run<Object?> retry({CancellationToken? cancellation}) {
-    if (isBusy) {
-      throw StateError('A turn is already in progress.');
-    }
+    _checkIdle();
     if (_failed case final failed?) return _rerun(failed, cancellation);
     final start = _lastTurnStart();
     if (start < 0) {
@@ -359,10 +355,16 @@ final class Conversation {
   Map<String, Object?> toJson() =>
       _format.encode([..._history, ...?_replaced?.messages]);
 
-  /// Cancels the turn in progress, if any, and closes [changes].
+  /// Cancels the turn in progress, if any, and closes [changes]. No turn can
+  /// start after it.
   Future<void> close() {
     _active?.cancel();
     return _changes.close();
+  }
+
+  void _checkIdle() {
+    if (isBusy) throw StateError('A turn is already in progress.');
+    if (_changes.isClosed) throw StateError('The conversation is closed.');
   }
 
   Run<Object?> _rerun(_Turn turn, CancellationToken? cancellation) {
@@ -439,17 +441,19 @@ final class Conversation {
     if (!_changes.isClosed) _changes.add(null);
   }
 
-  /// Where the last turn starts, or -1. A restored turn starts at the first
+  /// Where the last turn starts, or -1.
+  int _lastTurnStart() => _turnStarts().lastOrNull ?? -1;
+
+  /// Where each turn starts, oldest first. A restored turn starts at the first
   /// of the user messages before its answer.
-  int _lastTurnStart() {
-    if (_finished.isNotEmpty) return _finished.last.start;
-    bool isUser(GenerationMessage message) =>
-        message.role == GenerationRole.user;
-    var start = _history.lastIndexWhere(isUser);
-    while (start > 0 && isUser(_history[start - 1])) {
-      start--;
+  Iterable<int> _turnStarts() sync* {
+    final restored = _finished.firstOrNull?.start ?? _history.length;
+    for (var i = 0; i < restored; i++) {
+      final isUser = _history[i].role == GenerationRole.user;
+      final follows = i > 0 && _history[i - 1].role == GenerationRole.user;
+      if (isUser && !follows) yield i;
     }
-    return start;
+    yield* _finished.map((turn) => turn.start);
   }
 
   /// History plus [turn], without the oldest whole turns past
@@ -458,13 +462,10 @@ final class Conversation {
     final all = [..._history, ...turn];
     final max = maxMessages;
     if (max == null || all.length <= max) return all;
-    var start = _history.length;
-    for (var i = 0; i < _history.length; i++) {
-      if (_history[i].role == GenerationRole.user && all.length - i <= max) {
-        start = i;
-        break;
-      }
-    }
+    final start = _turnStarts().firstWhere(
+      (index) => all.length - index <= max,
+      orElse: () => _history.length,
+    );
     return [
       for (final message in _history.take(start))
         if (message.role == GenerationRole.system) message,

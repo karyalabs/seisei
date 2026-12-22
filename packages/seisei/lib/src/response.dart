@@ -35,6 +35,10 @@ final class GenerationUsage {
     (final int input, final int output) => input + output,
     _ => null,
   };
+
+  @override
+  String toString() =>
+      'GenerationUsage(input: $inputTokens, output: $outputTokens)';
 }
 
 /// A typed generation response.
@@ -168,4 +172,15 @@ final class GenerationChunk<T> {
 
   /// Whether the stream has reached a terminal model chunk.
   final bool isDone;
+
+  @override
+  String toString() {
+    final parts = [
+      if (delta case final delta?) 'delta: $delta',
+      if (toolCalls.isNotEmpty) 'toolCalls: $toolCalls',
+      if (finishReason case final reason?) 'finishReason: ${reason.name}',
+      if (isDone) 'done',
+    ];
+    return 'GenerationChunk($providerId, ${parts.join(', ')})';
+  }
 }

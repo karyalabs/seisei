@@ -150,6 +150,7 @@ void main() {
       final cloud = ScriptedProvider(
         id: 'cloud',
         replies: const [ScriptedReply.value('x')],
+        capabilities: const {ModelCapability.streaming},
       );
       final router = SeiseiRouter([cloud]);
 

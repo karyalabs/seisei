@@ -116,11 +116,11 @@ final class RetryPolicy {
 
   /// The wait before attempt `attempt + 1` after [error], or `null` to stop.
   ///
-  /// Reads `Retry-After` from a [RateLimitedException].
+  /// The server's [SeiseiException.retryAfter] takes the place of the
+  /// backoff.
   Duration? delayAfterError(int attempt, SeiseiException error) {
     if (!retries(error)) return null;
-    final retryAfter = error is RateLimitedException ? error.retryAfter : null;
-    return delayAfter(attempt, retryAfter: retryAfter);
+    return delayAfter(attempt, retryAfter: error.retryAfter);
   }
 
   /// Waits for [delay] through [sleep].

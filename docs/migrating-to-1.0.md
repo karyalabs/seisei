@@ -194,7 +194,12 @@ There are many more codes. See [Error codes](#error-codes).
 | `PlatformException` from a native failure | `SeiseiException` with a typed code |
 
 A custom `AppleFoundationModelsBackend` also needs `closeSession`; an empty
-method is fine without sessions.
+method is fine without sessions. Its `stream` ends with an
+`AppleFoundationModelsDone(value)`.
+
+A schema the framework cannot express fails with `unsupportedCapability`. With
+`maxOutputTokens` set, `finishReason` is `null`, because the framework does not
+say whether it stopped at the limit.
 
 ### App actions
 
@@ -202,6 +207,16 @@ method is fine without sessions.
 | --- | --- |
 | `SeiseiFlutterIntentsRuntime` | `MethodChannelAppActionBridge` in `seisei_intents_flutter` |
 | `action.toToolDefinition()` and calling `invoke` yourself | `await bridge.tools()`, passed to `client.run` |
+
+The Swift generator changed too:
+
+| Old | New |
+| --- | --- |
+| `sourceForAction(action, shortcut: s)` | `sourceForShortcuts({'CreateNoteIntent': s})`, keyed by the intent's Swift type, since an app can have only one shortcuts provider |
+| `writeSources` writes one file per action | also `SeiseiAppShortcuts.swift` when there are shortcuts; add it to the target |
+
+Only actions the system may show get Swift code: a `toolOnly` action, which is
+the default of `AppActionDefinition.fromTool`, is rejected.
 
 `AppActionDefinition` has an `effect`. An action without one counts as
 `write`, so a run asks before calling it.
@@ -302,6 +317,14 @@ static const ObjectSchema schema = _$DraftSchema;
 // After
 static final ObjectSchema schema = _$DraftSchema;
 ```
+
+A schema that refers to itself through another class is now a build error
+instead of a stack overflow in the app.
+
+### Gemini Nano backends
+
+A custom `GeminiNanoBackend` returns `GeminiNanoReply`s from `generate` and
+`stream` instead of strings. `JsonStructuredOutput.parse` is `extractObject`.
 
 ### Error codes
 

@@ -44,7 +44,7 @@ export 'src/provider.dart';
 export 'src/request.dart';
 export 'src/response.dart';
 export 'src/retry.dart';
-export 'src/router.dart';
+export 'src/router.dart' hide isRouter;
 export 'src/run.dart';
 export 'src/run_event.dart';
 export 'src/schema_annotations.dart';

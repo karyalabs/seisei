@@ -1,6 +1,7 @@
 import 'package:seisei/src/capability.dart';
 import 'package:seisei/src/error.dart';
 import 'package:seisei/src/provider.dart';
+import 'package:seisei/src/provider_availability.dart';
 import 'package:seisei/src/request.dart';
 
 /// Checks a request before a provider sends it, for provider
@@ -16,7 +17,7 @@ extension ProviderCheck on SeiseiProvider {
     GenerationRequest<T> request, {
     bool streaming = false,
   }) async {
-    final available = await availability();
+    final available = await checkAvailability(this, request);
     if (!available.isAvailable) {
       throw SeiseiException(
         SeiseiErrorCode.providerUnavailable,

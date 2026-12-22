@@ -337,6 +337,19 @@ void main() {
     );
     expect(response.providerId, 'device');
   });
+
+  test('should skip a provider that cannot even be asked', () async {
+    final router = SeiseiRouter([
+      const _MissingPlugin(),
+      FakeProvider(
+        id: 'device',
+        capabilities: _onDevice,
+        rawValue: const {'title': 'Device'},
+      ),
+    ]);
+
+    expect((await router.generate(_request())).providerId, 'device');
+  });
 }
 
 GenerationRequest<_Draft> _request({
@@ -407,4 +420,24 @@ final class _Draft {
   }
 
   final String title;
+}
+
+/// Throws as a plugin does on a platform it does not support.
+final class _MissingPlugin implements SeiseiProvider {
+  const _MissingPlugin();
+
+  @override
+  String get id => 'missing';
+
+  @override
+  Future<ProviderAvailability> availability() =>
+      throw UnsupportedError('No plugin.');
+
+  @override
+  Future<GenerationResponse<T>> generate<T>(GenerationRequest<T> request) =>
+      throw UnimplementedError();
+
+  @override
+  Stream<GenerationChunk<T>> stream<T>(GenerationRequest<T> request) =>
+      throw UnimplementedError();
 }
