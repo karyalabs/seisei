@@ -24,9 +24,8 @@ final provider = AnthropicProvider(
 final client = SeiseiClient(provider: provider);
 
 final reply = await client.generate(
-  GenerationRequest<String>(
-    prompt: 'Summarise this note in one line.',
-    decode: (raw) => raw! as String,
+  GenerationRequest.text(
+    'Summarise this note in one line.',
     privacyPolicy: PrivacyPolicy.cloudAllowed,
   ),
 );
@@ -56,7 +55,10 @@ final chunk.
 - **Tool loops.** The provider keeps the content of recent tool-calling
   replies, `thinking` blocks included, and sends it back unchanged when the
   conversation repeats those calls.
-- **Errors.** HTTP 401/403 are `unauthorized`, 429 is a
-  `RateLimitedException` with `retryAfter`, request timeouts are `timeout`,
-  a `CancellationToken` gives `cancelled`, `stop_reason: refusal` is
-  `refused`, and a reply cut off by `max_tokens` is `truncated`.
+- **Errors.** HTTP 401 and 403 and billing errors are `unauthorized`, 429 is
+  a `RateLimitedException` with `retryAfter`, a prompt that is too long is
+  `contextLengthExceeded`, other rejected requests are `invalidRequest`, no or
+  a lost connection is `network`, `stop_reason: refusal` is `refused`, a
+  structured reply cut off by `max_tokens` is `truncated`, and an overloaded
+  or failing API is `providerUnavailable`. `retry:` retries `network`,
+  `timeout`, `rateLimited` and `providerUnavailable`.

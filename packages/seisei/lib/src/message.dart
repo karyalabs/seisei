@@ -390,7 +390,8 @@ final class GenerationMessage {
 
 /// Provider-neutral sampling options.
 ///
-/// Every provider honours [temperature] and [maxOutputTokens] when it can.
+/// [temperature] and [maxOutputTokens] are hints: a provider leaves out one
+/// its API does not accept, as `AnthropicProvider` does with [temperature].
 /// [stopSequences] and [seed] need [ModelCapability.stopSequences] and
 /// [ModelCapability.seed]; a request that sets them is only routed to
 /// providers that report those capabilities.

@@ -32,13 +32,15 @@ included), `initialDelay` (500 ms, doubling per attempt), `maxDelay` (20 s),
   attempt, or `null` to stop. A `Retry-After` hint replaces the backoff and
   is not jittered; a hint longer than `maxDelay` stops retrying.
 - `retries(error)` accepts the codes in `retryOn`, by default `rateLimited`,
-  `timeout` and `providerUnavailable`. `cancelled` is never retried, even
-  when listed; `refused`, `unauthorized`, `decodeFailed`, `truncated` and
-  the capability and privacy codes are not in the default list.
+  `timeout`, `network` and `providerUnavailable`, the same codes as
+  `SeiseiException.isRetryable`. `cancelled` and a used-up quota
+  (`RateLimitedException.isQuota`) are never retried, even when listed. No
+  other code is in the default list, because sending the same request again
+  would fail the same way.
 - HTTP providers (`OpenAiCompatibleProvider`, `OpenAiResponsesProvider`,
-  `AnthropicProvider`) take the policy as `retry:`. They decide by HTTP
-  status (408, 429, 5xx, and 529 for Anthropic) and failed connections,
-  and use only the timing (`delayAfter`, `wait`).
+  `AnthropicProvider`, `GeminiProvider`) take the policy as `retry:`.
+  `ModelHttpClient` in `seisei_http` maps a failure to its `SeiseiErrorCode`
+  first and then asks the same policy, so both ways of retrying agree.
 
 ## RetryingProvider
 

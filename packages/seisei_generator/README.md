@@ -103,15 +103,19 @@ final schema = ObjectSchema(
 );
 ```
 
-Validate and decode in one step, for example as a `GenerationRequest`
-decoder:
+Pass both to `generateStructured`. The model gets the schema, and the reply is
+checked before `fromJson` runs:
 
 ```dart
-final request = GenerationRequest<Draft>(
+final reply = await client.generateStructured(
   prompt: 'Draft launch notes.',
-  decode: (raw) => Draft.schema.decodeOutput(raw, Draft.fromJson),
+  schema: Draft.schema,
+  fromJson: Draft.fromJson,
 );
 ```
+
+To check JSON from somewhere else, use
+`Draft.schema.decodeOutput(json, Draft.fromJson)`.
 
 ## What is generated
 

@@ -1,5 +1,9 @@
 ## Unreleased
 
+- **Breaking:** `SeiseiFlutterIntentsRuntime` is now
+  `MethodChannelAppActionBridge`, named like the other method channel
+  classes. The channel name and the native
+  `SeiseiFlutterIntentsEngineHost` are unchanged.
 - **Breaking:** the Dart SDK lower bound is now `3.14.0` and the Flutter
   lower bound `3.50.0`, the first Flutter release with Dart 3.14, the floor
   of the shared `kiso` package.

@@ -666,12 +666,23 @@ void main() {
     });
 
     test('should finish when the stream ends without [DONE]', () async {
-      server.enqueue(SseReply([chunkBody(content: 'ok')]));
+      server.enqueue(
+        SseReply([chunkBody(content: 'ok', finishReason: 'stop')]),
+      );
 
       final chunks = await provider.stream(_textRequest()).toList();
 
       expect(chunks.last.isDone, isTrue);
       expect(chunks.last.value, 'ok');
+    });
+
+    test('should fail when the stream is cut off', () async {
+      server.enqueue(SseReply([chunkBody(content: 'Hel')]));
+
+      await expectLater(
+        provider.stream(_textRequest()).drain<void>(),
+        throwsSeiseiError(SeiseiErrorCode.network),
+      );
     });
 
     test('should surface error events', () async {

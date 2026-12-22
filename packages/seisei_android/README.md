@@ -19,8 +19,12 @@ This package is pure Dart. It holds `GeminiNanoProvider` and the
   runtime JSON schema, so the schema goes in the prompt, the reply is
   validated against the `ObjectSchema`, and one retry carries the errors. A
   second bad reply fails with `SeiseiErrorCode.decodeFailed`.
-- `BUSY`, quota and background-use errors fail with
-  `SeiseiErrorCode.providerUnavailable`, so a router can fall back.
+  Structured streams carry `partialValue` and `outputOps` as the reply
+  arrives.
+- `BUSY` is `rateLimited`, and the battery quota is `rateLimited` with
+  `isQuota`. A request that is too large is `contextLengthExceeded`.
+  Background use and other native errors are `providerUnavailable`. A router
+  falls back on all of them.
 
 <!-- readme-snippet: check -->
 ```dart
@@ -33,12 +37,9 @@ Future<String> summarise(GeminiNanoBackend backend, String note) async {
   if (availability.reason == GeminiNanoProvider.reasonNotDownloaded) {
     await provider.download().drain<void>();
   }
-  final response = await SeiseiClient(provider: provider).generate(
-    GenerationRequest<String>(
-      prompt: 'Summarise in one line: $note',
-      privacyPolicy: PrivacyPolicy.onDeviceOnly,
-      decode: (raw) => raw! as String,
-    ),
+  final response = await SeiseiClient(provider: provider).generateText(
+    'Summarise in one line: $note',
+    privacyPolicy: PrivacyPolicy.onDeviceOnly,
   );
   return response.value;
 }

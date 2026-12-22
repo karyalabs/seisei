@@ -30,15 +30,13 @@ Future<void> main() async {
     name: 'Summary',
     required: {'title': StringSchema(), 'points': ListSchema(StringSchema())},
   );
-  final reply = await client.generate(
-    GenerationRequest<Map<String, Object?>>(
-      prompt: 'Summarise: typed AI contracts keep apps honest.',
-      schema: summary,
-      decode: (raw) => Map<String, Object?>.from(raw! as Map),
-      privacyPolicy: PrivacyPolicy.cloudAllowed,
-    ),
+  final reply = await client.generateStructured(
+    prompt: 'Summarise: typed AI contracts keep apps honest.',
+    schema: summary,
+    fromJson: (json) => json['title']! as String,
+    privacyPolicy: PrivacyPolicy.cloudAllowed,
   );
-  print(reply.value['title']);
+  print(reply.value);
   provider.close();
 }
 ```
@@ -66,6 +64,10 @@ requests, and tool calls on the final chunk.
 - **Extra fields.** Put fields Seisei has no typed option for, such as
   `safetySettings`, `toolConfig` or `generationConfig.thinkingConfig`, under
   `GeminiProvider.requestOptionsMetadataKey` in the request metadata.
+- **Images.** Images on user messages are sent before the text: bytes as
+  `inlineData`, URLs as `fileData`. The API wants a media type for a URL, so
+  it is guessed from the file extension (`image/jpeg` without one); send
+  bytes when that would be wrong.
 - **Tool loops.** Gemini 3 and later reject function calls sent back
   without their thought signatures. The provider keeps the parts of recent
   function-calling replies and replays them unchanged. Calls it no longer
@@ -73,9 +75,11 @@ requests, and tool calls on the final chunk.
   `GeminiProvider.fallbackThoughtSignature`, the value Google documents for
   history it did not produce. When the API gives a call no id, the provider
   makes one up and never sends it back.
-- **Errors.** HTTP 401/403 and invalid keys are `unauthorized`, 429 is a
-  `RateLimitedException` with `retryAfter` from the `RetryInfo` detail,
-  timeouts are `timeout`, a `CancellationToken` gives `cancelled`, safety
-  finish reasons and blocked prompts are `refused`, and a structured reply
-  cut off by `MAX_TOKENS` is `truncated`. `RetryPolicy` retries 408,
-  429 and 5xx responses.
+- **Errors.** HTTP 401 and 403 and invalid keys are `unauthorized`, 429 is a
+  `RateLimitedException` with `retryAfter` from the `RetryInfo` detail and
+  `isQuota` for a per-day quota, a prompt over the token limit is
+  `contextLengthExceeded`, other rejected requests are `invalidRequest`, no or
+  a lost connection is `network`, safety finish reasons and blocked prompts
+  are `refused`, a structured reply cut off by `MAX_TOKENS` is `truncated`,
+  and a failing API is `providerUnavailable`. `retry:` retries `network`,
+  `timeout`, `rateLimited` (not a used-up quota) and `providerUnavailable`.

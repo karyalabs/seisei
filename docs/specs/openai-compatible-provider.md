@@ -10,17 +10,25 @@ OpenAI, OpenRouter, Ollama, and LM Studio.
 
 ## Package
 
-`seisei_openai` is pure Dart and depends only on `seisei` and `http`. It
-exports `OpenAiCompatibleProvider`, `OpenAiJsonSchemaEncoder`, and
-`OpenAiCompletion`.
+`seisei_openai` is pure Dart and is built on `seisei_http`. It exports
+`OpenAiCompatibleProvider`, `OpenAiResponsesProvider`,
+`OpenAiJsonSchemaEncoder`, `OpenAiCompletion` and `OpenAiApiError`. This spec
+covers the chat completions provider.
 
 ## Configuration
 
 - `model` (required), `baseUrl` (default `https://api.openai.com/v1`),
   optional `apiKey` sent as `Authorization: Bearer`, extra `headers`, and
   extra `queryParameters`. Requests go to `{baseUrl}/chat/completions`.
-- `capabilities` defaults to structured generation, streaming, and tool
-  calling. `onDeviceInference` is always removed.
+- `capabilities` defaults to structured generation, streaming, tool calling,
+  multi-turn, stop sequences, seed and image input. Remove what the model
+  lacks.
+- `runsOnDevice` (default false) says the server runs on this device and
+  asserts a loopback `baseUrl`. Only then does the provider report
+  `onDeviceInference`.
+- `retry` takes a `RetryPolicy`; see [middleware.md](middleware.md).
+- `headersProvider` returns headers for each attempt, such as a short-lived
+  token.
 - `strictSchemas` (default true) controls OpenAI strict mode.
 - `availability()` checks configuration only. It does not probe the network,
   so routing stays cheap; network and HTTP failures surface from `generate`
@@ -28,10 +36,10 @@ exports `OpenAiCompatibleProvider`, `OpenAiJsonSchemaEncoder`, and
 
 ## Privacy
 
-The provider serves only `PrivacyPolicy.cloudAllowed`. `onDeviceOnly` and
-`onDevicePreferred` throw `PrivacyPolicyRejectedException` before any bytes
-leave the device. This matches Apple PCC mode: a request reaches a cloud model
-only when the app opted in for that request.
+Without `runsOnDevice` the provider serves only `PrivacyPolicy.cloudAllowed`.
+`onDeviceOnly` and `onDevicePreferred` throw `PrivacyPolicyRejectedException`
+before any bytes leave the device, so a request reaches a cloud model only
+when the app opted in for that request.
 
 ## Request mapping
 
@@ -44,16 +52,14 @@ Since `0.3.0-dev.0` the request is provider-neutral (see
 | `messages` | `messages`; assistant tool calls become `tool_calls`, tool results become `tool` messages |
 | `schema` | `response_format` (`json_schema`) |
 | `options.temperature` | `temperature` |
-| `options.maxOutputTokens` | `max_tokens` |
+| `options.maxOutputTokens` | `max_completion_tokens` on `api.openai.com` and `*.openai.azure.com`, `max_tokens` elsewhere |
 | `options.stopSequences` | `stop` |
 | `options.seed` | `seed` |
 | `tools` | `tools` (function tools) |
 
-`seisei.openai.requestOptions` in `GenerationRequest.metadata` is still
-merged into the body first, for fields Seisei has no typed option for. The
-`seisei.openai.responseSchema` and `seisei.openai.systemPrompt` keys are
-deprecated, read only when the typed field is unset, and removed in
-`0.4.0`.
+`OpenAiCompatibleProvider.requestOptionsMetadataKey`
+(`seisei.openai.requestOptions`) in `GenerationRequest.metadata` is merged
+into the body first, for fields Seisei has no typed option for.
 
 ## Structured output
 
@@ -67,12 +73,12 @@ deprecated, read only when the typed field is unset, and removed in
 - Unions map to `anyOf`. Discriminated unions map to `anyOf` of objects whose
   discriminator field is a single-value string `enum`.
 - In strict mode every property is required and optional fields that do not
-  already accept null become `anyOf: [field, {type: null}]`. The reply is
-  checked against `OpenAiJsonSchemaEncoder.outputSchema`, the original schema
-  with optional fields that also accept `null`.
+  already accept null become `anyOf: [field, {type: null}]`. A `null` in the
+  reply for such a field reads as absent, so the decoder sees the same object
+  as from any other provider.
 
-The reply is parsed as JSON, validated against the schema, and then passed
-to `GenerationRequest.decode`. Parse or validation failures throw
+The reply is parsed as JSON, checked against the request's schema, and then
+passed to `GenerationRequest.decode`. Parse or validation failures throw
 `SeiseiException(decodeFailed)`. Without a schema the decoder receives the reply text.
 
 ## Streaming
@@ -93,7 +99,7 @@ the end of the body.
   response, never the preview.
 - The terminal chunk has `isDone`, the decoded `value`, and an
   `OpenAiCompletion` as `rawValue`.
-- An `error` event throws `SeiseiException` with `providerUnavailable`.
+- An `error` event fails like an error status, by its code (see Errors).
 
 ## Tools
 
@@ -101,21 +107,29 @@ the end of the body.
 parameters}}`; an empty parameter map is sent as an empty object schema.
 Tool calls, including streamed argument fragments, are assembled into
 `ToolCall`s with JSON-decoded arguments and exposed on
-`OpenAiCompletion.toolCalls` and the `seisei.openai.toolCalls` response
-metadata. A request with tools requires `ModelCapability.toolCalling`. When
-the model only calls tools, the decoder receives `null` and no schema
-validation runs.
+`GenerationResponse.toolCalls` and the final chunk's `toolCalls`. A request
+with tools requires `ModelCapability.toolCalling`. When the model only calls
+tools, the response has no value and the decoder does not run.
 
 ## Errors
 
 | Failure | Error |
 | --- | --- |
-| Unreachable server | `SeiseiException(providerUnavailable)` |
-| Non-2xx status | `SeiseiException(providerUnavailable)` with the status and the server's error message |
-| Malformed response JSON | `SeiseiException(decodeFailed)` |
-| Invalid structured reply or tool arguments | `SeiseiException(decodeFailed)` |
+| Unreachable server, or a connection lost during the reply | `network` |
+| 401, 402, 403, `invalid_api_key`, `token_expired`, or a failing `headersProvider` | `unauthorized` |
+| 429, `rate_limit_exceeded` | `rateLimited`, with `Retry-After` |
+| `insufficient_quota`, or the ChatGPT plan limit | `rateLimited` with `isQuota` |
+| `context_length_exceeded` | `contextLengthExceeded` |
+| any other 4xx | `invalidRequest` |
+| 408, 504 | `timeout` |
+| any other status, or an error without one | `providerUnavailable` |
+| a refusal, or an empty content-filter reply | `refused` |
+| a structured reply cut off by the output limit | `truncated` |
+| malformed response JSON, structured reply or tool arguments | `decodeFailed` |
 
-`providerUnavailable` lets `SeiseiRouter` fall back to the next provider.
+The API's error code wins over the status. The `source` is an
+`OpenAiApiError` when the server sent an error. `SeiseiRouter` falls back on
+all of these except `refused`.
 
 ## Validation
 

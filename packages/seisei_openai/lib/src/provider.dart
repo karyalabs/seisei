@@ -180,7 +180,8 @@ final class OpenAiCompatibleProvider implements SeiseiProvider {
   /// Reports configuration readiness without contacting the server.
   ///
   /// Network and authentication failures surface from [generate] and
-  /// [stream] as [SeiseiErrorCode.providerUnavailable].
+  /// [stream] as [SeiseiErrorCode.network] and
+  /// [SeiseiErrorCode.unauthorized].
   @override
   Future<ProviderAvailability> availability() async {
     if (model.trim().isEmpty) {
@@ -241,6 +242,7 @@ final class OpenAiCompatibleProvider implements SeiseiProvider {
     final reply = ReplyStream(request, providerId: id);
     final refusal = StringBuffer();
     final toolCalls = SplayTreeMap<int, _ToolCallBuilder>();
+    var finished = false;
     String? finishReason;
     String? responseModel;
     var usage = const <String, Object?>{};
@@ -251,6 +253,7 @@ final class OpenAiCompatibleProvider implements SeiseiProvider {
       headers: _headers,
       abort: abort,
       onFailure: _httpError,
+      onDone: () => finished = true,
     )) {
       _throwIfError(event);
       responseModel = event['model'] as String? ?? responseModel;
@@ -270,6 +273,14 @@ final class OpenAiCompatibleProvider implements SeiseiProvider {
       if (delta['content'] case final String text when text.isNotEmpty) {
         yield reply.add(text, rawValue: event);
       }
+    }
+
+    if (!finished && finishReason == null) {
+      throw const SeiseiException(
+        SeiseiErrorCode.network,
+        'The OpenAI-compatible server ended the stream before the reply was '
+        'complete.',
+      );
     }
 
     yield GenerationChunk<T>.done(

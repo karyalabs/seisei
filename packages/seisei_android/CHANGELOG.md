@@ -1,5 +1,12 @@
 ## Unreleased
 
+- **Breaking:** native errors map to more precise codes. `BUSY` is
+  `rateLimited`, `PER_APP_BATTERY_USE_QUOTA_EXCEEDED` is `rateLimited` with
+  `isQuota`, `REQUEST_TOO_LARGE` is `contextLengthExceeded` and `CANCELLED`
+  is `cancelled`. All were `providerUnavailable`.
+- Structured streams carry `partialValue` and `outputOps` while the reply is
+  being written.
+- `GeminiNanoProvider.capabilities` is unmodifiable.
 - Runs with tools work through `provider.withEmulatedTools()` from
   `seisei`.
 - **Breaking:** structured output uses kiso's `ObjectSchema`, sent in the

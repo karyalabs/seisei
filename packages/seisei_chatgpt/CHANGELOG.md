@@ -1,5 +1,6 @@
 ## Unreleased
 
+- The plan's usage limit is a `RateLimitedException` with `isQuota` set.
 - `provider()` accepts images: the Responses provider it builds reports
   `ModelCapability.imageInput` and sends them as `input_image` parts.
 

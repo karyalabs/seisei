@@ -19,9 +19,9 @@ final provider = GeminiNanoProvider(
 );
 
 Future<String> reply(String prompt) async {
-  final response = await SeiseiClient(provider: provider).generate(
-    GenerationRequest<String>(prompt: prompt, decode: (raw) => raw! as String),
-  );
+  final response = await SeiseiClient(
+    provider: provider,
+  ).generateText(prompt);
   return response.value;
 }
 ```

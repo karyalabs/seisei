@@ -1,14 +1,13 @@
 # seisei
 
-Provider-neutral typed generation contracts, structured output schemas, and
-provider routing for Dart and Flutter apps.
-
-This package defines the core Seisei API: requests, responses, streamed chunks, provider availability, capabilities, privacy policy, tool descriptors, and structured error types.
+Typed AI for Dart and Flutter: ask any model for text or for one of your own
+Dart types. This package holds the client, requests, schemas, tools,
+conversations, routing and retries. The models live in provider packages.
 
 ## Getting started
 
 Add `seisei` and a provider. This one runs against
-[Ollama](https://ollama.com) on your machine, so no API key is needed
+[Ollama](https://ollama.com) on your machine, so it needs no API key
 (`ollama pull llama3.2` first):
 
 ```sh
@@ -19,6 +18,39 @@ dart pub add seisei:^0.3.0-dev.0 seisei_openai:^0.3.0-dev.0
 ```dart
 import 'package:seisei/seisei.dart';
 import 'package:seisei_openai/seisei_openai.dart';
+
+final client = SeiseiClient(
+  provider: OpenAiCompatibleProvider(
+    model: 'llama3.2',
+    baseUrl: Uri.parse('http://localhost:11434/v1'),
+    runsOnDevice: true,
+  ),
+);
+
+Future<void> main() async {
+  final reply = await client.generateText(
+    'Write a haiku about typed data.',
+    instructions: 'Reply with the poem only.',
+  );
+  print(reply.value);
+}
+```
+
+Swap the provider for Apple Foundation Models, Gemini Nano, OpenAI, Anthropic
+or Gemini and the rest stays the same. The
+[repository README](../../README.md#packages) lists them all.
+
+Requests stay on the device by default. A cloud provider refuses a request
+until you allow it, with `privacyPolicy: PrivacyPolicy.cloudAllowed` on the
+request or a [router](#routing-and-privacy) with `allowCloudFallback: true`.
+
+## Structured output
+
+Give the request a schema and a `fromJson`, and get your own type back:
+
+<!-- readme-snippet: check -->
+```dart
+import 'package:seisei/seisei.dart';
 
 final class City {
   const City(this.name, this.country);
@@ -35,228 +67,21 @@ final class City {
   final String country;
 }
 
-Future<void> main() async {
-  final client = SeiseiClient(
-    provider: OpenAiCompatibleProvider(
-      model: 'llama3.2',
-      baseUrl: Uri.parse('http://localhost:11434/v1'),
-      runsOnDevice: true,
-    ),
+Future<City> largestCity(SeiseiClient client) async {
+  final reply = await client.generateStructured(
+    prompt: 'Name the largest city in Japan.',
+    schema: City.schema,
+    fromJson: City.fromJson,
   );
-
-  final response = await client.generate(
-    GenerationRequest<City>.structured(
-      prompt: 'Name the largest city in Japan.',
-      schema: City.schema,
-      fromJson: City.fromJson,
-    ),
-  );
-  print('${response.value.name}, ${response.value.country}');
+  return reply.value;
 }
 ```
 
-The reply is checked against `City.schema` before `fromJson` runs, so a
-malformed answer fails with a `SeiseiException` (`decodeFailed`) instead of
-reaching your code. Swap the provider for OpenAI, Apple Foundation Models or a
-`SeiseiRouter` without touching the request. `seisei_generator` can write
-the schema and `fromJson` for you.
+The reply is checked against the schema before `fromJson` runs, so a malformed
+answer is a `SeiseiException` (`decodeFailed`), never a bad object.
+`seisei_generator` can write the schema and `fromJson` for you.
 
-
-## Requests
-
-A `GenerationRequest` is provider-neutral: the same request runs on the
-OpenAI-compatible and Apple providers, and a `SeiseiRouter` can move it between
-them.
-
-```dart
-final client = SeiseiClient(provider: router);
-
-final response = await client.generate(
-  GenerationRequest<Draft>.structured(
-    prompt: 'Draft a post about Tagflow.',
-    instructions: 'Keep the title under six words.',
-    schema: Draft.schema,
-    fromJson: Draft.fromJson,
-    options: const GenerationOptions(temperature: 0.2),
-  ),
-);
-```
-
-Use `GenerationRequest.conversation(messages: [...])` for several turns.
-`requiredCapabilities` lists what a provider needs to serve the request; a
-provider that cannot honour part of it fails with `unsupportedCapability`
-instead of ignoring it.
-
-## Images
-
-Pass `images` to ask about a photo, a receipt or a screenshot. A
-`GenerationImage` comes from encoded bytes (PNG, JPEG, WebP or GIF; the type
-is read from the bytes) or an `https` URL the provider fetches. A request with
-images requires `ModelCapability.imageInput`, so a router skips providers
-that cannot see them; the on-device Apple and Gemini Nano providers fail with
-`unsupportedCapability`.
-
-```dart
-final receipt = await client.generate(
-  GenerationRequest<Receipt>.structured(
-    prompt: 'Read the merchant and the total.',
-    images: [GenerationImage.bytes(await photo.readAsBytes())],
-    schema: Receipt.schema,
-    fromJson: Receipt.fromJson,
-    privacyPolicy: PrivacyPolicy.cloudAllowed,
-  ),
-);
-```
-
-In a conversation, attach images to a turn with
-`GenerationMessage.user('What changed?', images: [before, after])`.
-
-## Runs and tools
-
-A run is one model task with tools, from the first request to the final
-answer. It is an object you can watch, steer and save: it emits a stream of
-JSON-serializable events, waits for your decision before tools with effects
-you ask about, and can be cancelled.
-
-Tools are typed. Each declares an `Effect` (`read`, `write` or `external`),
-and an `ApprovalPolicy` decides on effects. The default runs `read` tools and
-asks before anything that writes or leaves the device.
-
-```dart
-final weather = Tool<String, String>(
-  name: 'weather',
-  description: 'Current weather in a city.',
-  input: const ObjectSchema(required: {'city': StringSchema()}),
-  decode: (json) => json['city']! as String,
-  effect: Effect.read,
-  handler: weatherFor,
-);
-
-final run = client.run(
-  GenerationRequest<String>(
-    prompt: 'What is the weather in Pune?',
-    decode: (raw) => raw! as String,
-  ),
-  tools: [weather],
-  maxSteps: 4,
-);
-
-await for (final event in run.events) {
-  switch (event) {
-    case TextDelta(:final text):
-      stdout.write(text);
-    case ApprovalNeeded(:final call):
-      run.decide(call.id, const ApprovalDecision.approve());
-    default:
-  }
-}
-final answer = await run.result;
-```
-
-Invalid arguments, a failing handler and a denied call all go back to the
-model as error results, so it can recover. `run.log` is the whole run as a
-`seisei.run_log` version 2 envelope (kiso's `JsonFormat`); `replayRun` in
-`seisei_test` replays a saved log with no model and no network. Decoding a
-log or event that is malformed throws kiso's `DecodeException` with a JSON
-Pointer to the bad value.
-
-### Tools on on-device models
-
-Apple Foundation Models and Gemini Nano have structured output but no tool
-calling. Wrap them with `withEmulatedTools()` and runs work the same:
-
-```dart
-final client = SeiseiClient(provider: onDevice.withEmulatedTools());
-final run = client.run(request, tools: [weather]);
-```
-
-Each step is one structured generation: the model either calls one tool
-with its arguments or answers. For a single-turn model the conversation so
-far, tool results included, is written into one prompt. Providers that
-already call tools get the request unchanged. A typed `Tool` sends its
-input schema; a `Tool.json` tool's JSON Schema is converted when it uses
-plain objects, strings, numbers, booleans, lists and string enums, and the
-model writes the arguments as JSON text otherwise. A tool may not be named
-`answer`. See `docs/specs/emulated-tools.md`.
-
-## Conversations
-
-A `Conversation` keeps a chat's history and starts a run for each turn with
-the whole history plus the new message. When a run finishes, its turn lands
-in `history` exactly as the model saw it: the user message, any assistant
-messages that called tools, their results, and the answer. A turn that fails
-or is cancelled leaves `history` alone and waits in `failed` for `retry()`.
-
-```dart
-final chat = Conversation(
-  client,
-  instructions: 'Answer in one sentence.',
-  tools: [weather],
-  maxMessages: 40, // oldest whole turns are left out of each request
-);
-chat.changes.listen((_) => rebuild(chat.history, chat.pending));
-
-final run = chat.send('What is the weather in Pune?');
-await for (final event in run.events) {
-  if (event case TextDelta(:final text)) stdout.write(text);
-}
-await run.result;
-
-// chat.retry() asks the last turn again; chat.undo() drops it.
-await save(chat.toJson()); // a `seisei.conversation` envelope
-final restored = Conversation.fromJson(await load(), client);
-```
-
-`ask<T>` asks for a structured answer, and `sendRequest` sends any
-`GenerationRequest` as the next turn. See
-[docs/specs/conversation.md](../../docs/specs/conversation.md).
-
-## Routing
-
-`SeiseiRouter` is a `SeiseiProvider`, so it can be passed to `SeiseiClient`.
-It tries providers in order, applies the request's `PrivacyPolicy`, and for
-`stream` falls back only until the first chunk is emitted.
-
-## Errors, timeouts and cancellation
-
-Providers fail with a `SeiseiException` whose `code` says what went wrong:
-`unauthorized`, `rateLimited` (a `RateLimitedException` with an optional
-`retryAfter`), `timeout`, `refused`, `truncated`, `decodeFailed`,
-`cancelled`, `providerUnavailable` and so on. The router falls back on most
-codes but stops on `cancelled` and `refused`.
-
-```dart
-final token = CancellationToken();
-final request = GenerationRequest<String>(
-  prompt: 'Summarise this note.',
-  decode: (raw) => raw! as String,
-  timeout: const Duration(seconds: 20),
-  cancellation: token,
-);
-// Later, for example when the user leaves the screen:
-token.cancel();
-```
-
-Responses and final chunks carry a `finishReason` and, where the provider
-reports it, token `usage`. Provider authors can use `GenerationAbort` to
-honour `timeout` and `cancellation`, and `testProviderErrorConformance` from
-`seisei_test` to check it.
-
-## Streaming
-
-Streamed chunks distinguish complete output from structured snapshots:
-
-- `GenerationChunk.value` is the terminal decoded value.
-- `GenerationChunk.partialValue` is an optional decoded partial snapshot.
-- `GenerationChunk.outputOps` carries the change since the previous chunk
-  as `ValueOp`s: RFC 6902 `add`, `replace` and `remove` with JSON Pointer
-  paths. `applyValueOps` applies them.
-- `GenerationChunk.delta` is for incremental text.
-
-Use `diffJson(previous, next)` when a provider receives structured snapshots
-and needs the ops between them.
-
-## Structured output schemas
+### Schemas
 
 Schemas come from the shared [`kiso`](https://github.com/karyalabs/kiso)
 package, and `package:seisei/seisei.dart` re-exports them. An `ObjectSchema`
@@ -324,15 +149,211 @@ class Draft {
 final draft = Draft.schema.decodeOutput(rawJson, Draft.fromJson);
 ```
 
-A `description` on any schema carries guidance for the model. Validation
-ignores it.
+A `description` on any schema is guidance for the model. Validation ignores
+it. A `null` for an optional field that is not nullable counts as absent,
+because models often write `null` for a field they leave out.
 
-## Provider routing
+## Requests
+
+`generateText` and `generateStructured` cover the common cases. Build a
+`GenerationRequest` when you need more, such as a timeout, or to stream:
+
+```dart
+final request = GenerationRequest.text(
+  'Summarise this note: $note',
+  options: const GenerationOptions(temperature: 0.2, maxOutputTokens: 200),
+  timeout: const Duration(seconds: 20),
+);
+
+await for (final chunk in client.stream(request)) {
+  if (chunk.delta case final delta?) stdout.write(delta);
+}
+```
+
+- `GenerationRequest.structured` is the same for a schema, and
+  `GenerationRequest.conversation(messages: [...])` takes several turns.
+- `requiredCapabilities` lists what a provider needs to serve the request. A
+  provider that lacks one fails with `unsupportedCapability` instead of
+  ignoring part of the request. Temperature and the output limit are hints.
+- Replies and final chunks carry a `finishReason` and, where the provider
+  reports it, token `usage`.
+
+### Streaming
+
+- `GenerationChunk.delta` is the text added.
+- `GenerationChunk.partialValue` is your type decoded from the reply so far,
+  when it can be.
+- `GenerationChunk.outputOps` are the changes to a structured reply since the
+  last chunk: RFC 6902 `add`, `replace` and `remove` with JSON Pointer paths.
+  `applyValueOps` applies them.
+- `GenerationChunk.value` is the final value, on the chunk with `isDone`.
+
+### Images
+
+Pass `images` to ask about a photo, a receipt or a screenshot. A
+`GenerationImage` comes from encoded bytes (PNG, JPEG, WebP or GIF) or an
+`https` URL the provider fetches:
+
+```dart
+final receipt = await client.generateStructured(
+  prompt: 'Read the merchant and the total.',
+  images: [GenerationImage.bytes(await photo.readAsBytes())],
+  schema: Receipt.schema,
+  fromJson: Receipt.fromJson,
+  privacyPolicy: PrivacyPolicy.cloudAllowed,
+);
+```
+
+The OpenAI, Anthropic and Gemini providers accept images. The on-device Apple
+and Gemini Nano providers do not yet, so a router skips them.
+
+## Errors
+
+Every provider fails with a `SeiseiException`. Its `code` says what went wrong
+and `isRetryable` whether the same request may work later:
+
+| Code | Meaning | What to do |
+| --- | --- | --- |
+| `network` | no connection, or it was lost | offer to try again |
+| `timeout` | too slow, or past the request's `timeout` | offer to try again |
+| `rateLimited` | too many requests; `RateLimitedException.retryAfter` may say how long to wait | wait, then try again |
+| `rateLimited` with `isQuota` | a plan, credit or daily allowance is used up | tell the user, or use another provider |
+| `providerUnavailable` | the model is not downloaded or ready, or its service is failing | try again later, or use another provider |
+| `unauthorized` | the key or token is missing, wrong or not allowed | sign in again |
+| `contextLengthExceeded` | the input is too long for the model | send less |
+| `invalidRequest` | the provider rejected the request | fix the model name or options |
+| `unsupportedCapability` | the provider cannot do what the request needs | use another provider |
+| `privacyPolicyRejected` | the request may not leave the device | allow it, or use an on-device provider |
+| `refused` | the model or its safety system said no | change the request |
+| `truncated` | the reply hit the output limit | raise `maxOutputTokens` |
+| `decodeFailed` | the reply did not match the schema | ask again, or simplify the schema |
+| `toolStepLimitExceeded` | a run kept calling tools until `maxSteps` | raise `maxSteps`, or narrow the task |
+| `cancelled` | your `CancellationToken` fired | nothing |
+| `unknown` | an unexplained failure, such as a bug in a provider | read `source` |
+
+```dart
+try {
+  show((await client.generate(request)).value);
+} on SeiseiException catch (error) {
+  showError(error.message, canRetry: error.isRetryable);
+}
+```
+
+Cancel a request with a `CancellationToken`, for example when the user leaves
+the screen:
+
+```dart
+final token = CancellationToken();
+final request = GenerationRequest.text(prompt, cancellation: token);
+// Later:
+token.cancel();
+```
+
+## Runs and tools
+
+A run is one task with tools, from the first request to the final answer. You
+can watch it, approve its tool calls, cancel it and save it.
+
+Each tool declares an `Effect`: `read`, `write` or `external`. By default a
+run calls `read` tools and asks before anything that writes or leaves the
+device.
+
+```dart
+final weather = Tool<String, String>(
+  name: 'weather',
+  description: 'Current weather in a city.',
+  input: const ObjectSchema(required: {'city': StringSchema()}),
+  decode: (json) => json['city']! as String,
+  effect: Effect.read,
+  handler: weatherFor,
+);
+
+final run = client.run(
+  GenerationRequest.text('What is the weather in Pune?'),
+  tools: [weather],
+  maxSteps: 4,
+);
+
+await for (final event in run.events) {
+  switch (event) {
+    case TextDelta(:final text):
+      stdout.write(text);
+    case ApprovalNeeded(:final call):
+      run.decide(call.id, const ApprovalDecision.approve());
+    default:
+  }
+}
+final answer = await run.result;
+```
+
+- Tool names are 1 to 64 letters, digits, `_` or `-`.
+- Invalid arguments, a handler that throws and a denied call go back to the
+  model as error results, so it can recover.
+- `approval:` takes an `ApprovalPolicy`, for example
+  `ApprovalPolicy.askFor({Effect.external})`.
+- `run.log` is the whole run as JSON, and `replayRun` in `seisei_test` replays
+  it with no model.
+
+See [docs/specs/runs.md](../../docs/specs/runs.md).
+
+### Tools on on-device models
+
+Apple Foundation Models and Gemini Nano have structured output but no tool
+calling. Wrap them with `withEmulatedTools()` and runs work the same:
+
+```dart
+final client = SeiseiClient(provider: onDevice.withEmulatedTools());
+final run = client.run(request, tools: [weather]);
+```
+
+Each step is one structured generation: the model either calls one tool
+with its arguments or answers. For a single-turn model the conversation so
+far, tool results included, is written into one prompt. Providers that
+already call tools get the request unchanged. A typed `Tool` sends its
+input schema; a `Tool.json` tool's JSON Schema is converted when it uses
+plain objects, strings, numbers, booleans, lists and string enums, and the
+model writes the arguments as JSON text otherwise. A tool may not be named
+`answer`. See
+[docs/specs/emulated-tools.md](../../docs/specs/emulated-tools.md).
+
+## Conversations
+
+A `Conversation` keeps a chat's history and starts a run for each turn:
+
+```dart
+final chat = Conversation(
+  client,
+  instructions: 'Answer in one sentence.',
+  tools: [weather],
+  maxMessages: 40, // oldest whole turns are left out of each request
+  privacyPolicy: PrivacyPolicy.cloudAllowed, // on device by default
+);
+chat.changes.listen((_) => rebuild(chat.history, chat.pending));
+
+final run = chat.send('What is in this photo?', images: [photo]);
+await for (final event in run.events) {
+  if (event case TextDelta(:final text)) stdout.write(text);
+}
+
+await save(chat.toJson());
+final restored = Conversation.fromJson(await load(), client);
+```
+
+A turn that fails or is cancelled leaves `history` alone and waits in `failed`
+for `retry()`. `undo()` drops the last turn, `ask<T>` asks for a structured
+answer, and `sendRequest` sends any `GenerationRequest` under its own privacy
+policy. Saved chats include their images, so they can be large. Pass the
+instructions, tools and policy again when you restore one. See
+[docs/specs/conversation.md](../../docs/specs/conversation.md).
+
+## Routing and privacy
 
 `SeiseiRouter` tries registered `SeiseiProvider` implementations in order. It
 skips providers that are unavailable, lack a required capability, or are
 rejected by the request's privacy policy, and falls back to the next provider
-when one throws a `SeiseiException`.
+when one throws a `SeiseiException`, except after `cancelled` and `refused`. A
+stream falls back only until its first chunk. A router is a provider itself,
+so pass it to `SeiseiClient`.
 
 A provider counts as on-device when its availability lists
 `ModelCapability.onDeviceInference`; any other provider counts as cloud. The
@@ -372,18 +393,17 @@ availability, capability, and privacy checks without generating. Each
 `RoutingDecision` carries the provider id, whether it was accepted, a reason,
 and the `SeiseiErrorCode` of a rejection.
 
-## Production setup
+## Retries, logs and usage
 
 Three decorators wrap any `SeiseiProvider` and keep its `id`, so they compose
 with each other and with `SeiseiRouter`:
 
-- `provider.withRetry(policy)` retries rate limits, timeouts and unreachable
-  services under a `RetryPolicy`: exponential backoff with jitter, honouring
-  a `Retry-After` hint, and never retrying `cancelled`, `refused`,
-  `unauthorized` or `decodeFailed`. Streams retry only before their first
-  chunk. HTTP providers (`seisei_openai`, `seisei_anthropic`) take the same
-  `RetryPolicy` as `retry:` and decide per HTTP status, so do not wrap them
-  again.
+- `provider.withRetry(policy)` retries under a `RetryPolicy`: exponential
+  backoff with jitter, honouring a `Retry-After` hint. It retries `network`,
+  `timeout`, `rateLimited` and `providerUnavailable` unless you set
+  `retryOn`, and never a used-up quota (`isQuota`). Streams retry only before
+  their first chunk. The HTTP providers take the same policy as `retry:`, so
+  do not wrap them again.
 - `provider.observe(onEvent)` reports a `ProviderRequestStarted`, then a
   `ProviderRequestFinished` (usage, latency, finish reason and the provider
   that served it) or a `ProviderRequestFailed`, for logs, traces and metrics.
@@ -427,11 +447,31 @@ SeiseiProvider productionProvider(SeiseiProvider onDevice, String apiKey) {
 ```
 
 To see every provider a router tried, observe each provider inside it as
-well. See `docs/specs/middleware.md`.
+well. See
+[docs/specs/middleware.md](../../docs/specs/middleware.md).
 
-## Scope
+## Writing a provider
 
-This package does not include Apple Foundation Models bindings, cloud
-providers, test fakes, or UI rendering. Those live in `seisei_apple`,
-`seisei_test`, and `seisei_tagflow`.
+Implement `SeiseiProvider`, and import `package:seisei/provider.dart` next to
+`seisei.dart` for the parts every provider shares:
 
+- `checkCanServe(request)` rejects a request the provider cannot serve, for
+  its capabilities, its privacy policy or an unavailable model.
+- `GenerationAbort` honours the request's `timeout` and `cancellation`.
+- `request.decodeText` and `request.decodeValue` check a finished reply and
+  decode it.
+- `ReplyStream` turns text deltas into chunks, with partial values and
+  `outputOps` for structured output. End the stream with
+  `GenerationChunk.done(response)`.
+- `parseToolArguments` reads a tool call's arguments.
+
+For an HTTP API, [`seisei_http`](../seisei_http/README.md) adds sending,
+retries, server-sent events and typed failures; its README has a whole
+provider in one file. Run `testProviderErrorConformance` from `seisei_test`
+to check timeouts and cancellation.
+
+## More
+
+- [Migrating to 1.0](../../docs/migrating-to-1.0.md)
+- [Testing without a model](../seisei_test/README.md)
+- [Rendering output as tagflow documents](../seisei_tagflow/README.md)

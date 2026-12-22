@@ -29,12 +29,9 @@ final provider = AppleFoundationModelsProvider(
 );
 
 Future<String> greet() async {
-  final response = await SeiseiClient(provider: provider).generate(
-    GenerationRequest<String>(
-      prompt: 'Reply with exactly: seisei-ok',
-      privacyPolicy: PrivacyPolicy.onDeviceOnly,
-      decode: (raw) => raw! as String,
-    ),
+  final response = await SeiseiClient(provider: provider).generateText(
+    'Reply with exactly: seisei-ok',
+    privacyPolicy: PrivacyPolicy.onDeviceOnly,
   );
   return response.value;
 }

@@ -19,22 +19,24 @@ call mid-run, stop it, or replay it in a test, and tools were untyped maps.
   output.
 - For each tool call: `ToolRequested`, then `ApprovalNeeded` and
   `ApprovalDecided` when the policy asks or denies, then `ToolFinished` with
-  the result the model sees. Unknown tools, invalid arguments, handler
-  exceptions and denied calls all become error results so the model can
-  recover. Handler `Error`s (programmer errors) are not caught.
+  the result the model sees. Unknown tools, invalid arguments, denied calls
+  and anything a handler throws, `Error`s included, become error results so
+  the model can recover and a run never hangs on a tool.
 - `run.cancel()` fails the run with `cancelled` and releases any waiting
   approval as denied. Cancelling the request's own `CancellationToken` does
   the same.
 - Passing `maxSteps` generations while still calling tools fails with
-  `toolStepLimitExceeded`.
+  `toolStepLimitExceeded`. A failure that is not a `SeiseiException`, such as
+  a bug in a provider, ends the run with `unknown` and the error as `source`.
 
 ## Tools and effects
 
-`Tool<I, O>` has a name, a description, an input `ObjectSchema`, a `decode`
+`Tool<I, O>` has a name (1 to 64 letters, digits, `_` or `-`), a description, an input `ObjectSchema`, a `decode`
 from JSON, an optional `encode` to JSON, a handler and an `Effect`: `read`,
 `write` or `external`. `ApprovalPolicy(ask:, deny:)` works on effects;
 `deny` wins over `ask`. `ApprovalPolicy.standard` (the default) asks before
-`write` and `external`.
+`write` and `external`; the app answers with
+`run.decide(callId, ApprovalDecision.approve())` or `.deny(reason:)`.
 
 ## Log format
 

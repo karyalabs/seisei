@@ -101,7 +101,7 @@ Current transport semantics stay intentionally small:
 - providers that can safely decode partial snapshots may expose them as
   `GenerationChunk.partialValue`
 - providers that receive structured snapshots may expose path-level
-  `GenerationChunk.structuredPatches` derived from snapshot diffs
+  `GenerationChunk.outputOps` derived from snapshot diffs
 - schema-backed streaming sets `GenerationChunk.value` only on the terminal
   `done` chunk after the request decoder succeeds
 

@@ -13,27 +13,32 @@ unstructured output on another.
 
 ## Request
 
-`GenerationRequest` holds:
+`GenerationRequest.text` and `GenerationRequest.structured` build the common
+requests; `SeiseiClient.generateText` and `generateStructured` build and send
+them. `GenerationRequest` holds:
 
 - `messages`: a non-empty list of `GenerationMessage`s with a
   `GenerationRole` (`system`, `user`, `assistant`, `tool`). The `prompt:`
   constructor is a single-turn shortcut; `prompt` returns the last user
-  message.
+  message. User messages can carry images; see [image-input.md](image-input.md).
 - `instructions`: system instructions sent before the messages.
 - `schema`: an optional `ObjectSchema`. Providers send it in their own format
   and validate the reply against it before `decode` runs.
 - `options`: `GenerationOptions` with `temperature`, `maxOutputTokens`,
   `stopSequences` and `seed`.
 - `tools`, `capabilities`, `privacyPolicy`, `metadata` and `decode`, as
-  before.
+  before. `capabilities` is empty by default; it is for a need the request
+  does not imply.
+- `timeout` and `cancellation`.
 
 `requiredCapabilities` adds what the request implies to `capabilities`:
 `structuredGeneration` for a schema, `toolCalling` for tools, `multiTurn` for
-more than one non-system message, and `stopSequences` and `seed` for those
-options. Routers and providers check `requiredCapabilities`, so a provider
+more than one non-system message, `imageInput` for images, and
+`stopSequences` and `seed` for those options. Routers and providers check `requiredCapabilities`, so a provider
 that cannot honour part of a request is skipped or fails with
 `unsupportedCapability`; it never ignores it. Temperature and the output
-limit are best effort and need no capability.
+limit are best effort and need no capability; Anthropic's API, for example,
+no longer accepts a temperature, so that provider does not send it.
 
 ## Tool calling
 
@@ -45,8 +50,12 @@ limit are best effort and need no capability.
   an `assistant` message that repeats the calls.
 - `SeiseiClient.run(request, tools:, approval:, maxSteps:)` runs the loop as
   a `Run`. See [runs.md](runs.md).
-- `seisei_intents` turns tool-callable app actions into typed `Tool`s with `AppActionBridge.tools()`; each carries the action's
-  `effect`.
+- Tool names are 1 to 64 letters, digits, `_` or `-`, which every model API
+  accepts. `Tool` throws an `ArgumentError` for any other name.
+- `seisei_intents` turns tool-callable app actions into `Tool`s with
+  `AppActionBridge.tools()`. Each carries the action's `effect` and is named
+  after the action id with other characters replaced by `_`
+  (`notes.create` becomes `notes_create`).
 
 ## Router
 
@@ -61,19 +70,21 @@ that served them.
 
 ## Provider mapping
 
-| | OpenAI-compatible | Apple Foundation Models |
-| --- | --- | --- |
-| `schema` | `response_format` | schema file written and deleted by the provider |
-| `instructions`, system messages | `system` messages | session instructions |
-| conversation | yes | single turn only (`multiTurn` not reported) |
-| temperature, output limit | yes | yes (native bridge) |
-| stop sequences, seed | yes | no |
-| tools | yes | no |
+| | HTTP providers | Apple Foundation Models | Gemini Nano |
+| --- | --- | --- | --- |
+| `schema` | sent in the API's own format | sent to the native bridge | written into the prompt |
+| `instructions`, system messages | yes | session instructions | written into the prompt |
+| conversation, tools | yes | no; `withEmulatedTools()` adds both | no; `withEmulatedTools()` adds both |
+| images | yes | no | no |
+| temperature | yes, except Anthropic | yes | yes |
+| output limit | yes | yes | yes |
+| stop sequences | yes, except the OpenAI Responses API | no | no |
+| seed | OpenAI chat completions and Gemini | no | yes |
 
-## Deprecations
+HTTP providers are `OpenAiCompatibleProvider`, `OpenAiResponsesProvider`,
+`AnthropicProvider` and `GeminiProvider`. Each provider reports the matching
+capabilities, so this table is also what a router sees.
 
-`OpenAiCompatibleProvider.responseSchemaMetadataKey`,
-`systemPromptMetadataKey`, `toolCallsMetadataKey`,
-`AppleFoundationModelsProvider.schemaPathMetadataKey` and
-`FoundationModelsSchemaEncoder.metadataForFile` still work in `0.3.0-dev.0`
-when the typed field is unset, and are removed in `0.4.0`.
+The metadata keys that carried a schema or a system prompt before `0.3.0`
+(`seisei.openai.responseSchema`, `seisei.openai.systemPrompt`,
+`seisei.apple.schemaPath`) are gone.

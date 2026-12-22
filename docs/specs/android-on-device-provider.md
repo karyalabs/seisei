@@ -93,7 +93,7 @@ checks, and capabilities are only advertised when Seisei can honor them.
 | `onDeviceInference` | `checkStatus()` is `AVAILABLE` | Always true when available; inference never leaves the device. |
 | `streaming` | available | Text deltas from `generateContentStream`. |
 | `structuredGeneration` | available | Through JSON prompting plus Dart-side validation (see below), not the KSP API. |
-| `imageInput` | available | Only once the core request model has media segments; not advertised before that. |
+| `imageInput` | never, for now | The core request carries images, but the plugin does not send them yet. |
 | `toolCalling` | never, for now | Revisit when the Prompt API documents tool calling. |
 
 Availability states map like this:
@@ -128,9 +128,16 @@ these become its values.
 - With the router, a typical Android chain is `android_gemini_nano` then a
   cloud provider. `onDeviceOnly` requests stop after the first; the router
   already enforces that through capabilities and privacy checks.
-- Runtime failures that only show up mid-request (`BUSY`, quota,
-  `BACKGROUND_USE_BLOCKED`) are mapped to `SeiseiErrorCode.providerUnavailable`
-  with the native code in `source`, so the router can fall back.
+- Runtime failures that only show up mid-request keep the native error in
+  `source`. The router falls back on all of them except `CANCELLED`:
+
+  | Native code | `SeiseiErrorCode` |
+  | --- | --- |
+  | `BUSY` | `rateLimited` |
+  | `PER_APP_BATTERY_USE_QUOTA_EXCEEDED` | `rateLimited` with `isQuota` |
+  | `REQUEST_TOO_LARGE` | `contextLengthExceeded` |
+  | `CANCELLED` | `cancelled` |
+  | anything else, such as `BACKGROUND_USE_BLOCKED` | `providerUnavailable` |
 
 ## Structured Output Strategy
 
@@ -213,10 +220,7 @@ final class GeminiNanoConfig {
   const GeminiNanoConfig({
     this.preference = GeminiNanoPreference.full,
     this.releaseStage = GeminiNanoReleaseStage.stable,
-    this.temperature,
     this.topK,
-    this.seed,
-    this.maxOutputTokens,
   });
 }
 
@@ -230,9 +234,8 @@ abstract interface class GeminiNanoBackend {
 }
 ```
 
-Per-request overrides travel in `GenerationRequest.metadata` under keys
-prefixed `seisei.android.` (for example `seisei.android.temperature`), the
-same pattern as `seisei.apple.schemaPath`.
+The temperature, seed and output limit of a request come from
+`GenerationRequest.options`.
 
 ## Native Bridge
 
@@ -298,12 +301,14 @@ optional local smoke.
 - How good is JSON-prompted output on nano-v2 without system instructions?
   Needs measurement on a real device before structured generation is
   advertised for nano-v2.
-- Should the provider auto-retry `BUSY` with backoff, or always surface it so
-  the router can fall back immediately?
 - Is the foreground-only rule worth checking up front via the app lifecycle,
   or only on the native error?
 - Does the ~4,000 token input limit need a `ModelCapability` or request
-  metadata so the router can skip the provider for long prompts?
+  metadata so the router can skip the provider for long prompts? Today a long
+  prompt is tried, fails with `contextLengthExceeded`, and the router moves on.
+
+Decided: the provider does not retry `BUSY` itself. It is `rateLimited`, so an
+app can add `withRetry`, and a router falls back at once without it.
 - When Gemini Nano 4's tool calling ships, does it map onto `ToolDefinition`
   JSON schemas at runtime, or will it share the KSP-only limitation?
 

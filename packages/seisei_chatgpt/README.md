@@ -47,6 +47,8 @@ Implement `ChatGptStore` over the platform's secure storage (Keychain,
 Android Keystore): it holds the refresh token.
 
 When the app has used the share of the plan the person allowed, requests
-fail with a `RateLimitedException` whose source is an `OpenAiApiError` with
-`OpenAiResponsesProvider.planUsageLimitCode`. Do not retry; send the person
-to `ChatGptAccount.usageSettings`.
+fail with a `RateLimitedException` that has `isQuota` set. `RetryPolicy` never
+retries it; send the person to `ChatGptAccount.usageSettings`.
+
+Requests leave the device, so they need `PrivacyPolicy.cloudAllowed` or a
+router with `allowCloudFallback: true`.

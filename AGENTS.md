@@ -8,14 +8,21 @@ Seisei is a Dart pub workspace (root `pubspec.yaml`) of Dart and Flutter
 packages for typed AI contracts in Flutter apps:
 
 - `packages/seisei`: core API, `SeiseiClient`, provider contracts, tools,
-  runs, conversations, provider routing (pure Dart). Schemas, value patches, envelopes and
-  `DecodeException` come from the shared `kiso` package, which
-  `package:seisei/seisei.dart` re-exports
+  runs, conversations, routing and retries (pure Dart). Schemas, value
+  patches, envelopes and `DecodeException` come from the shared `kiso`
+  package, which `package:seisei/seisei.dart` re-exports.
+  `package:seisei/provider.dart` is a second library with the parts provider
+  authors share; apps do not import it
 - `packages/seisei_test`: deterministic fakes and test utilities (pure Dart)
-- `packages/seisei_openai`: OpenAI-compatible HTTP provider (pure Dart; tests
-  use a local fake server, never the network)
-- `packages/seisei_gemini`: Google Gemini API provider (pure Dart; tests
-  use `MockClient`, never the network)
+- `packages/seisei_http`: HTTP plumbing the cloud providers share:
+  `ModelHttpClient` (retries, cancellation, server-sent events) and
+  `HttpFailure` (status to `SeiseiErrorCode`) (pure Dart)
+- `packages/seisei_openai`: OpenAI-compatible chat completions and Responses
+  API providers (pure Dart; tests use a local fake server, never the network)
+- `packages/seisei_anthropic`: Anthropic Messages API provider (pure Dart)
+- `packages/seisei_gemini`: Google Gemini API provider (pure Dart)
+- `packages/seisei_chatgpt`: Sign in with ChatGPT, which builds a
+  `seisei_openai` provider billed to the person's plan (pure Dart, `dart:io`)
 - `packages/seisei_generator`: `build_runner` generator for `@GenerateSchema`
   classes (pure Dart). Its `test/models/*.g.dart` fixtures are committed; run
   `dart run build_runner build` in that package after changing the generator
@@ -46,9 +53,11 @@ packages for typed AI contracts in Flutter apps:
   code here
 - `examples/basic_cli`: offline CLI example
 - `examples/chat`: Flutter chat example (`seisei_tagflow` streaming and
-  `TagflowView`, structured card, App Intent action); its widget tests run in `tool/validate.dart`
+  `TagflowView`, structured card, App Intent action); its widget tests run in
+  `tool/validate.dart`
 
-Specs live in `docs/specs/`, architecture notes in `docs/architecture/`.
+Specs live in `docs/specs/`, architecture notes in `docs/architecture/`. A
+breaking change also goes in `docs/migrating-to-1.0.md`.
 
 ## Toolchain
 
@@ -82,6 +91,32 @@ pubspec bounds and that job together. Apple-only smoke flags
 (`--local-afm`, `--local-pcc`, ...) and `--local-ollama` are local checks, not
 CI gates.
 
+## Writing a provider
+
+A provider package holds only what is specific to its API: request and reply
+mapping, and its error codes. Everything else is shared, so do not copy it
+from another provider:
+
+- Call `checkCanServe` first in `generate` and `stream`. Report a capability
+  only if the provider honours it; a request is never served in part.
+- Make one `GenerationAbort` per request and close it in a `finally`.
+- Finish with `request.decodeText` (or `decodeValue`), pass it the finish
+  reason so a cut-off reply is `truncated`, and stream through `ReplyStream`
+  with `GenerationChunk.done` last.
+- HTTP providers send through `ModelHttpClient` and build failures with
+  `HttpFailure.toException`, passing `code` only for what the status does not
+  say, such as `contextLengthExceeded`. Set `isQuota` when an allowance is
+  used up.
+- Fail only with `SeiseiException`. `providerUnavailable` means the model or
+  service is not working now, `invalidRequest` that sending the same request
+  again cannot work, and `network` that the service was not reached or the
+  connection was lost. `RetryPolicy` and apps act on these codes.
+- Keys never appear in URLs, error messages or logs.
+- Test with `MockClient` or a local fake server, never the network, and run
+  `testProviderErrorConformance` from `seisei_test`.
+
+`packages/seisei_http/README.md` has a whole provider in one file.
+
 ## Working agreements
 
 - Keep core packages provider-neutral. Apple, Flutter runtime, and renderer
@@ -101,10 +136,9 @@ CI gates.
 - Only `seisei_tagflow` and the chat example may depend on `tagflow` (and
   only the chat example on `tagflow_flutter`). Only `seisei_kata` depends
   on `kata`.
-- `seisei` stays free of Flutter and renderer dependencies. So do
-  `seisei_test`, `seisei_openai`, `seisei_gemini`, `seisei_apple`, `seisei_intents`,
-  `seisei_generator`, `seisei_tagflow` and `seisei_kata`; `tool/check_pure_dart.dart` (run by `validate.dart`)
-  enforces it. Flutter plugin code for a provider or bridge goes in a
+- Every package not named `*_flutter` stays free of Flutter.
+  `tool/check_pure_dart.dart` (run by `validate.dart`) enforces its list; add
+  a new package there. Flutter plugin code for a provider or bridge goes in a
   `<name>_flutter` package next to the pure-Dart core.
 - Prefer spec-driven changes: update or add a spec in `docs/specs/` for new
   behaviour.

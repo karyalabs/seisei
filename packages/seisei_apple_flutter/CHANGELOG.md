@@ -1,5 +1,7 @@
 ## Unreleased
 
+- `mode` and `schemaPath` are no longer sent to the plugin. The schema
+  travels with the request.
 - An unknown native stream event type fails the stream with kiso's
   `DecodeException` (at `/type`).
 - **Breaking:** the Dart SDK lower bound is now `3.14.0` and the Flutter

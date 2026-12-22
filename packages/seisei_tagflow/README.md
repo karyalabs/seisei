@@ -26,10 +26,7 @@ import 'package:tagflow/tagflow.dart';
 
 Future<TagflowDocument> answer(SeiseiClient client) async {
   final run = client.run(
-    GenerationRequest<String>(
-      prompt: 'Explain value patches in two paragraphs.',
-      decode: (raw) => '$raw',
-    ),
+    GenerationRequest.text('Explain value patches in two paragraphs.'),
   );
   final markdown = run.markdownDocument();
   // One update per change; the stream ends when the run does.

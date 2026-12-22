@@ -12,13 +12,18 @@ kept the turns together.
 ## Shape
 
 `Conversation(client, instructions:, history:, tools:, approval:,
-maxSteps:, maxMessages:, options:)` in `package:seisei` (pure Dart).
+maxSteps:, maxMessages:, options:, privacyPolicy:)` in `package:seisei`
+(pure Dart).
 
-- `send(text)` returns a `Run<String>`; `ask<T>(text, schema:, fromJson:)`
-  a typed `Run<T>`; `sendRequest(request)` sends any `GenerationRequest`,
-  whose `messages` are the new turn (for image parts, per-turn options or
-  metadata). The request gets the conversation's `instructions` when it has
-  none, and the conversation's tools are added to the run.
+- `send(text, images:)` returns a `Run<String>`;
+  `ask<T>(text, schema:, fromJson:, images:)` a typed `Run<T>`;
+  `sendRequest(request)` sends any `GenerationRequest`, whose `messages` are
+  the new turn (for per-turn options or metadata). The request gets the
+  conversation's `instructions` when it has none, and the conversation's
+  tools are added to the run.
+- `privacyPolicy` (default `onDevicePreferred`) applies to `send` and `ask`.
+  `sendRequest` keeps the request's own policy. Without a router that allows
+  cloud fallback, a chat with a cloud provider needs `cloudAllowed`.
 - One turn at a time. Starting another while `isBusy` throws `StateError`.
   `activeRun` is the turn in progress and `pending` its messages, so a UI
   can show the user's message before the answer lands.
@@ -85,9 +90,12 @@ Instructions, tools and policies are the app's and are passed again to
 `Conversation.fromJson(json, client, ...)`, so a saved chat picks up a newer
 system prompt. A turn in progress is not saved.
 
+Images on a user message are saved with it, as `images: [{"url": ...}]` or
+`[{"mimeType": ..., "data": ...}]` with base64 bytes, so a chat with photos
+can be large.
+
 Message JSON lives in one place, `GenerationMessage.toJson` and
-`GenerationMessage.fromJson`, so new content (such as image parts) extends
-it there. Decoding is strict: an unknown role, a missing or mistyped field,
+`GenerationMessage.fromJson`. Decoding is strict: an unknown role, a missing or mistyped field,
 or a field the role does not take throws kiso's `DecodeException` with a
 JSON Pointer such as `/body/messages/1/toolCalls/0/arguments`; another
 version throws it with `unsupported_version`.

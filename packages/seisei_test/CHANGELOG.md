@@ -1,5 +1,9 @@
 ## Unreleased
 
+- **Breaking:** `FakeProvider` and `ScriptedProvider` check scripted values
+  against the request's `schema`, as real providers do, and report a decoder
+  that throws as `decodeFailed`.
+- `replayRun` answers approvals with `ApprovalDecision`.
 - **Breaking:** `ReplayProvider` replays `OutputPatch.ops` as
   `GenerationChunk.outputOps`.
 - **Breaking:** the Dart SDK lower bound is now `3.14.0`, the floor of the

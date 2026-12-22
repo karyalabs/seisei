@@ -1,5 +1,14 @@
 ## Unreleased
 
+- **Breaking:** `AppleFoundationModelsMode` and `mode:` are gone; there is one
+  model, the on-device one. The provider id is now `apple_foundation_models`
+  instead of `apple_system`, and can be set with `id:`.
+- **Breaking:** the deprecated `schemaPathMetadataKey`,
+  `FoundationModelsSchemaEncoder.metadataForFile` and
+  `AppleFoundationModelsRequest.schemaPath` are gone. Set
+  `GenerationRequest.schema`.
+- **Breaking:** a request larger than the model's context window fails with
+  `contextLengthExceeded` instead of `providerUnavailable`.
 - Runs with tools work through `provider.withEmulatedTools()` from
   `seisei`; the tool step schema encodes for Foundation Models.
 - **Breaking:** `FoundationModelsSchemaEncoder` encodes kiso

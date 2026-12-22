@@ -31,10 +31,7 @@ Future<void> main() async {
   );
 
   await for (final chunk in client.stream(
-    GenerationRequest<String>(
-      prompt: 'Write a haiku about typed data.',
-      decode: (raw) => raw! as String,
-    ),
+    GenerationRequest.text('Write a haiku about typed data.'),
   )) {
     if (chunk.delta case final delta?) print(delta);
   }
@@ -63,9 +60,8 @@ final provider = OpenAiCompatibleProvider(
 final client = SeiseiClient(provider: provider);
 
 final reply = await client.generate(
-  GenerationRequest<String>(
-    prompt: 'Summarise this note in one line.',
-    decode: (raw) => raw! as String,
+  GenerationRequest.text(
+    'Summarise this note in one line.',
     privacyPolicy: PrivacyPolicy.cloudAllowed,
     timeout: const Duration(seconds: 30),
   ),
@@ -89,15 +85,28 @@ final provider = OpenAiCompatibleProvider(
 );
 ```
 
-### Retries and usage
+### Errors, retries and usage
 
-`retry: RetryPolicy()` retries rate limits (honouring `Retry-After`),
-HTTP 408, 500, 502, 503 and 504, and failed connections, with exponential
-backoff and jitter (seisei's shared `RetryPolicy`). A stream is only retried
-before its first event. Without a policy
-the first failure is reported. Failures are typed `SeiseiException`s:
-`unauthorized`, `rateLimited`, `timeout`, `refused`, `truncated` and
-`providerUnavailable`.
+Failures are `SeiseiException`s with these codes. When the server sent an
+error, `source` is an `OpenAiApiError` with its code and message.
+
+| Condition | Code |
+| --- | --- |
+| Unreachable server, or a stream lost halfway | `network` |
+| 401, 402 or 403, `invalid_api_key`, or `headersProvider` threw | `unauthorized` |
+| 429 | `rateLimited`, with `retryAfter` from `Retry-After` |
+| `insufficient_quota`, or the ChatGPT plan limit | `rateLimited` with `isQuota` |
+| `context_length_exceeded` | `contextLengthExceeded` |
+| Any other 4xx, such as an unknown model | `invalidRequest` |
+| 408 or 504 | `timeout` |
+| Any other 5xx | `providerUnavailable` |
+| A refusal, or an empty content-filter reply | `refused` |
+| A structured reply cut off by the output limit | `truncated` |
+
+`retry: RetryPolicy()` retries `network`, `timeout`, `rateLimited` and
+`providerUnavailable`, with exponential backoff and jitter, and never a
+used-up quota. A stream is only retried before its first event. Without a
+policy the first failure is reported.
 
 Responses and the final stream chunk carry `finishReason` and token `usage`.
 Streams ask for usage with `stream_options.include_usage`; pass
@@ -145,25 +154,33 @@ const citySchema = ObjectSchema(
   },
 );
 
-final request = GenerationRequest<Map<String, Object?>>(
+final request = GenerationRequest.structured(
   prompt: 'Describe the largest city in Japan.',
-  decode: (raw) => Map<String, Object?>.from(raw! as Map),
-  privacyPolicy: PrivacyPolicy.cloudAllowed,
   schema: citySchema,
+  fromJson: City.fromJson,
+  privacyPolicy: PrivacyPolicy.cloudAllowed,
   instructions: 'Answer with facts only.',
   options: const GenerationOptions(temperature: 0),
 );
 ```
 
 The schema, instructions, conversation and options are provider-neutral, so
-the same request also runs on the Apple provider. Body fields that Seisei has
-no typed option for can still be passed with
-`OpenAiCompatibleProvider.requestMetadata(requestOptions: {...})`.
+the same request also runs on the other providers. For a body field that
+Seisei has no typed option for, use the request's metadata:
+
+```dart
+metadata: {
+  OpenAiCompatibleProvider.requestOptionsMetadataKey: {'top_p': 0.9},
+},
+```
+
+`maxOutputTokens` is sent as `max_completion_tokens` to OpenAI and Azure
+OpenAI, whose newer models require it, and as `max_tokens` to other servers.
 
 In strict mode every field is listed as required and optional fields accept
-`null`. The reply is checked against `OpenAiJsonSchemaEncoder.outputSchema`,
-which accepts a `null` or missing optional field, so your decoder sees `null`
-either way.
+`null`. A `null` for a field that is optional and not nullable is dropped
+before your decoder runs, so the field is absent, as if the model had left it
+out.
 
 ## Streaming
 

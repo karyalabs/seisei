@@ -1,5 +1,27 @@
 ## Unreleased
 
+- **Breaking:** the deprecated `responseSchemaMetadataKey`,
+  `systemPromptMetadataKey`, `toolCallsMetadataKey` and `requestMetadata(...)`
+  are gone. Use `GenerationRequest.schema`, `instructions` and
+  `GenerationResponse.toolCalls`. Extra body fields go in the request's
+  `metadata` under `OpenAiCompatibleProvider.requestOptionsMetadataKey`.
+- **Breaking:** failures use seisei's new codes. An unreachable server or a
+  lost connection is `network`, a rejected request
+  `invalidRequest`, and `context_length_exceeded` is
+  `contextLengthExceeded`. These were `providerUnavailable`.
+- `insufficient_quota` and the ChatGPT plan limit set
+  `RateLimitedException.isQuota`, and are never retried.
+- `RetryPolicy` decides by `SeiseiErrorCode`, as `withRetry` does, instead of
+  by HTTP status. `retryOn` now applies.
+- `maxOutputTokens` is sent as `max_completion_tokens` to `api.openai.com`
+  and `*.openai.azure.com`, which newer models require, and as `max_tokens`
+  to every other server.
+- Failures from both providers have an `OpenAiApiError` as their source when
+  the server sent an error.
+- A chat completions stream that closes with neither a `finish_reason` nor
+  `[DONE]` fails with `network` instead of passing a cut-off reply on as
+  complete.
+- The provider is built on the new `seisei_http` package.
 - **Breaking:** `OpenAiRetryPolicy` is gone. `retry:` takes seisei's
   `RetryPolicy`, which adds jitter (default 0.2; pass `jitter: 0` for the
   old exact backoff) and an injectable `sleep`.
@@ -12,14 +34,12 @@
   streams over the wire, sends `store: false` by default, and supports
   structured output, function tools and multi-turn input. A
   `headersProvider` can supply a fresh token per request, which is how
-  `seisei_chatgpt` bills a person's ChatGPT plan. Failures carry an
-  `OpenAiApiError` as their source; the plan's usage limit is a
-  `RateLimitedException` that is never retried.
+  `seisei_chatgpt` bills a person's ChatGPT plan.
 - **Breaking:** `OpenAiJsonSchemaEncoder` takes kiso's `ObjectSchema` and
   builds on `toJsonSchema()`. In strict mode it sends `wireSchema` (optional
-  fields required and nullable) and checks replies against the new
-  `outputSchema` (optional fields that also accept `null`). Object
-  properties keep their declared order: required fields, then optional.
+  fields required and nullable), and a `null` in the reply for a field that
+  is optional but not nullable reads as absent. Object properties keep their
+  declared order: required fields, then optional.
 - **Breaking:** invalid structured replies, tool arguments and decoder
   failures throw `SeiseiException` with `decodeFailed` instead of
   `DecodeException`. Streamed chunks carry `outputOps` instead of

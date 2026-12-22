@@ -105,7 +105,7 @@ typedef ProviderEventCallback = void Function(ProviderEvent event);
 /// availability.
 ///
 /// Errors other than [SeiseiException] are reported as
-/// [SeiseiErrorCode.providerUnavailable] failures and then rethrown
+/// [SeiseiErrorCode.unknown] failures and then rethrown
 /// unchanged.
 final class ObservedProvider implements SeiseiProvider {
   /// Observes [inner] with [onEvent].
@@ -227,7 +227,7 @@ final class ObservedProvider implements SeiseiProvider {
       error: error is SeiseiException
           ? error
           : SeiseiException(
-              SeiseiErrorCode.providerUnavailable,
+              SeiseiErrorCode.unknown,
               'The provider failed: $error',
               source: error,
             ),

@@ -17,9 +17,8 @@ provider, as the natural pair to the on-device Gemini Nano provider in
   Requests go to `models/{model}:generateContent` and
   `models/{model}:streamGenerateContent?alt=sse`.
 - `capabilities` default to structured generation, streaming, tool calling,
-  multi-turn, stop sequences and seed. Image input is not reported until
-  core messages carry images; `_parts(message)` is the one place a message
-  becomes Gemini `parts`.
+  multi-turn, stop sequences, seed and image input.
+- `retry` takes a `RetryPolicy`; see [middleware.md](middleware.md).
 - `availability()` checks configuration only and never calls the network.
 - Requests must be `PrivacyPolicy.cloudAllowed`.
 
@@ -28,7 +27,8 @@ provider, as the natural pair to the on-device Gemini Nano provider in
 | Seisei | Gemini |
 | --- | --- |
 | `instructions`, system messages | `systemInstruction.parts[].text`, joined |
-| user message | `user` turn, `text` part |
+| user message | `user` turn: image parts, then a `text` part |
+| image | `inlineData {mimeType, data}` for bytes, `fileData {mimeType, fileUri}` for a URL |
 | assistant message | `model` turn; text part and `functionCall` parts |
 | tool result | `user` turn, `functionResponse {id?, name, response: {result \| error}}` |
 | `schema` | `generationConfig.responseMimeType: application/json` and `responseJsonSchema` (kiso `toJsonSchema()`) |
@@ -36,7 +36,9 @@ provider, as the natural pair to the on-device Gemini Nano provider in
 | `temperature`, `maxOutputTokens`, `stopSequences`, `seed` | `generationConfig` fields of the same names |
 
 Consecutive turns with the same role are merged, so parallel function
-responses share one turn. Extra body fields go under the
+responses share one turn. The API wants a media type for a file URL; the
+provider reads it from the path's extension and otherwise sends `image/jpeg`.
+Extra body fields go under the
 `seisei.gemini.requestOptions` metadata key; `generationConfig` merges key by
 key.
 
@@ -68,12 +70,15 @@ out of the request.
 
 | Condition | Code |
 | --- | --- |
-| HTTP 401/403, `UNAUTHENTICATED`, `PERMISSION_DENIED`, `API_KEY_INVALID` | `unauthorized` |
-| HTTP 429, `RESOURCE_EXHAUSTED` | `rateLimited`, `retryAfter` from `RetryInfo.retryDelay` |
+| HTTP 401/402/403, `UNAUTHENTICATED`, `PERMISSION_DENIED`, `API_KEY_INVALID` | `unauthorized` |
+| HTTP 429, `RESOURCE_EXHAUSTED` | `rateLimited`, `retryAfter` from `RetryInfo.retryDelay`, `isQuota` when a `QuotaFailure` names a per-day quota |
+| `INVALID_ARGUMENT` for a token count over the limit | `contextLengthExceeded` |
+| any other 4xx | `invalidRequest` |
 | HTTP 408/504, `DEADLINE_EXCEEDED` | `timeout` |
 | `SAFETY`, `RECITATION`, `BLOCKLIST`, `PROHIBITED_CONTENT`, `SPII`, image safety finish reasons; `promptFeedback.blockReason` | `refused` |
 | schema reply cut off by `MAX_TOKENS` | `truncated` |
+| no connection, or a stream that ends without a finish reason | `network` |
 | anything else | `providerUnavailable` |
 
-`RetryPolicy` retries 408, 429, 500, 502, 503, 504 and connection
-failures before the first byte.
+`RetryPolicy` decides on these codes, and only before the first byte of the
+reply.

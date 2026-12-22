@@ -39,19 +39,16 @@ Future<String> summarise(String note) async {
     // For example Apple Intelligence is off; fall back or explain.
     return 'Unavailable: ${availability.reason}';
   }
-  final response = await SeiseiClient(provider: provider).generate(
-    GenerationRequest<String>(
-      prompt: 'Summarise in one line: $note',
-      privacyPolicy: PrivacyPolicy.onDeviceOnly,
-      decode: (raw) => raw! as String,
-    ),
+  final response = await SeiseiClient(provider: provider).generateText(
+    'Summarise in one line: $note',
+    privacyPolicy: PrivacyPolicy.onDeviceOnly,
   );
   return response.value;
 }
 ```
 
-Structured output works the same as on any provider: pass a schema with
-`GenerationRequest.structured`. To fall back to a cloud model when the
+Structured output works the same as on any provider: call
+`generateStructured`. To fall back to a cloud model when the
 device has no Foundation Models, put both providers in a `SeiseiRouter`.
 
 
@@ -74,7 +71,7 @@ dart run bin/local_afm_smoke.dart --stream
 
 That command uses `FmCliBackend`, `AppleFoundationModelsProvider`, and
 `SeiseiClient` to send the prompt through the local system model. A passing run
-prints `providerId: apple_system` and `response: seisei-ok`. The `--schema`
+prints `providerId: apple_foundation_models` and `response: seisei-ok`. The `--schema`
 variant sends an `ObjectSchema` (the CLI backend writes it to a temporary
 FoundationModels schema file for `fm --schema`) and expects
 `response: seisei-schema-ok`. The `--stream` variant verifies that
@@ -120,24 +117,27 @@ const schema = ObjectSchema(
 final provider = AppleFoundationModelsProvider(
   backend: MethodChannelAppleFoundationModelsBackend(),
 );
-final response = await SeiseiClient(provider: provider).generate(
-  GenerationRequest<String>(
-    prompt: 'Reply as JSON with title, count, and published fields.',
-    schema: schema,
-    instructions: 'Keep titles under five words.',
-    options: const GenerationOptions(temperature: 0.2),
-    decode: (rawValue) {
-      final object = schema.checkOutput(rawValue);
-      return object['title']! as String;
-    },
-  ),
+final response = await SeiseiClient(provider: provider).generateStructured(
+  prompt: 'Draft a post about hiking.',
+  schema: schema,
+  fromJson: (json) => json['title']! as String,
+  instructions: 'Keep titles under five words.',
+  options: const GenerationOptions(temperature: 0.2),
 );
 ```
 
 The native bridge in `seisei_apple_flutter` is intentionally narrow; see its
-README for what it sends. Conversations with earlier turns in `messages`, stop sequences, seeds and
-tools are rejected as unsupported capabilities, so a `SeiseiRouter` moves
-those requests to another provider.
+README for what it sends. Conversations with earlier turns in `messages`,
+images, stop sequences, seeds and tools are rejected as unsupported
+capabilities, so a `SeiseiRouter` moves those requests to another provider.
+
+### Errors
+
+Guardrail violations and refusals are `refused`, rate and concurrency limits
+are `rateLimited`, a request over the context window is
+`contextLengthExceeded`, and native decoding failures are `decodeFailed`.
+Anything else, such as Apple Intelligence being off, is
+`providerUnavailable`, so a router can fall back.
 
 ### Multi-turn sessions
 
@@ -152,17 +152,13 @@ final provider = AppleFoundationModelsProvider(
 final chat = provider.openSession();
 try {
   await chat.generate(
-    GenerationRequest<String>(
-      prompt: 'My name is Ada.',
+    GenerationRequest.text(
+      'My name is Ada.',
       instructions: 'Answer in one sentence.',
-      decode: (rawValue) => rawValue! as String,
     ),
   );
   final reply = await chat.generate(
-    GenerationRequest<String>(
-      prompt: 'What is my name?',
-      decode: (rawValue) => rawValue! as String,
-    ),
+    GenerationRequest.text('What is my name?'),
   );
   print(reply.value);
 } finally {

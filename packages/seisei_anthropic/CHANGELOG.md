@@ -1,5 +1,14 @@
 ## Unreleased
 
+- **Breaking:** failures use seisei's new codes. No connection, or a stream
+  that ends without a stop reason, is `network`; `invalid_request_error`,
+  `not_found_error` and `request_too_large` are `invalidRequest`; a prompt
+  that is too long is `contextLengthExceeded`. These were
+  `providerUnavailable`. `billing_error` is `unauthorized`.
+- `RetryPolicy` decides by `SeiseiErrorCode`, as `withRetry` does, instead of
+  by HTTP status. `retryOn` now applies. Overload (HTTP 529) is
+  `providerUnavailable` and still retried.
+- The provider is built on the new `seisei_http` package.
 - **Breaking:** `AnthropicRetryPolicy` is gone. `retry:` takes seisei's
   `RetryPolicy`, which adds jitter (default 0.2; pass `jitter: 0` for the
   old exact backoff) and an injectable `sleep`.

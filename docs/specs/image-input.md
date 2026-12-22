@@ -1,7 +1,7 @@
 # Image input
 
 Status: implemented in `packages/seisei/lib/src/message.dart`,
-`request.dart` and the OpenAI and Anthropic providers.
+`request.dart` and the OpenAI, Anthropic and Gemini providers.
 
 ## Goal
 
@@ -15,8 +15,9 @@ stays provider-neutral and routes only to providers that can see images.
 final image = GenerationImage.bytes(bytes); // type read from the bytes
 final remote = GenerationImage.url(Uri.parse('https://example.com/a.png'));
 
-GenerationRequest<String>(prompt: 'Describe it', images: [image], ...);
-GenerationRequest<Receipt>.structured(prompt: ..., images: [image], ...);
+client.generateText('Describe it', images: [image]);
+client.generateStructured(prompt: ..., images: [image], ...);
+chat.send('What changed?', images: [before, after]); // a Conversation
 GenerationMessage.user('What changed?', images: [before, after]);
 ```
 
@@ -50,6 +51,7 @@ before anything is sent. Images are never dropped silently.
 | `OpenAiCompatibleProvider` | `{type: image_url, image_url: {url}}` parts, bytes as a base64 `data:` URL | by default; remove it for text-only models |
 | `OpenAiResponsesProvider` (and `seisei_chatgpt`) | `{type: input_image, image_url}` parts | yes |
 | `AnthropicProvider` | `{type: image, source: {type: base64, media_type, data}}` or `{type: url, url}` | yes |
+| `GeminiProvider` | `{inlineData: {mimeType, data}}`, or `{fileData: {mimeType, fileUri}}` with a type guessed from the URL's extension | yes |
 | Apple Foundation Models, Gemini Nano | not supported | no |
 
 A text part follows the images and is left out when the text is empty.
@@ -61,5 +63,9 @@ Messages without images keep the plain string `content` form.
 - Images in tool results, and other media (audio, PDF).
 - Size limits are the provider's; a too-large image fails with the
   provider's error.
-- Messages are not serialized by Seisei (run logs record events, not
-  requests), so images have no JSON form.
+
+## Saving
+
+A message's JSON (`GenerationMessage.toJson`, used by saved conversations)
+keeps images as `{"url": ...}`, or `{"mimeType": ..., "data": ...}` with
+base64 bytes. Run logs record events, not requests, so they hold no images.

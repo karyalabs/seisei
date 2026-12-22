@@ -1,5 +1,46 @@
 ## Unreleased
 
+- **Breaking:** more precise error codes. New `SeiseiErrorCode` values:
+  `network` (the service could not be reached, or the connection was lost),
+  `invalidRequest` (the provider rejected the request itself),
+  `contextLengthExceeded` and `unknown`. The first three used to be
+  `providerUnavailable`. A `switch` over the enum needs the new cases.
+- **Breaking:** a `Run` that fails with an error that is not a
+  `SeiseiException` reports `unknown` instead of `providerUnavailable`.
+- **Breaking:** the approval API is spelled the same everywhere. `Decision`
+  is now `ApprovalDecision`, and `SeiseiClient.run`, `Run` and
+  `Conversation` take `approval:` instead of `approve:`.
+- **Breaking:** `GenerationRequest.capabilities` is empty by default instead
+  of `{structuredGeneration}`, so a text request no longer asks for
+  structured output. A request with a `schema` still requires it, through
+  `requiredCapabilities`.
+- **Breaking:** `Tool` and `Tool.json` throw an `ArgumentError` for a name
+  that model APIs reject: names are 1 to 64 letters, digits, underscores or
+  dashes.
+- **Breaking:** `GenerationAbort` moved from `package:seisei/seisei.dart` to
+  the new `package:seisei/provider.dart`.
+- **Breaking:** `PrivacyPolicyRejectedException` is no longer `const`. Its
+  default message now names the provider and says how to allow it.
+- Add `package:seisei/provider.dart`, a library for provider authors:
+  `checkCanServe` for capability and privacy checks, `decodeText`,
+  `decodeValue` and `decodePartial` on requests, `ReplyStream` and
+  `PartialJsonParser` for streamed structured output, `parseToolArguments`
+  and `GenerationAbort`. HTTP providers can also use `package:seisei_http`.
+- Add `SeiseiClient.generateText` and `GenerationRequest.text`, which need no
+  decoder, and `GenerationRequest.decodeAsText`.
+- `SeiseiClient.generateStructured` takes `images`.
+- Add `SeiseiException.isRetryable` and `RateLimitedException.isQuota`, which
+  is set when an allowance is used up rather than requests coming too fast.
+  `RetryPolicy` never retries a used-up quota, and retries `network` by
+  default.
+- `Conversation` takes a `privacyPolicy` for its turns, `send` and `ask` take
+  `images`, and saved conversations keep their images.
+- Add the `GenerationChunk.done` constructor, the last chunk of a stream for
+  a `GenerationResponse`.
+- `Tool.invoke` returns everything a decoder or handler throws as an error
+  result, `Error`s included. Before, an `Error` left the `Run` hanging.
+- A run whose reply cannot be read as its result type fails with
+  `decodeFailed` instead of hanging.
 - Provider middleware: `RetryPolicy` (exponential backoff with jitter,
   `Retry-After`, retryable codes) and `provider.withRetry(policy)`, which
   retries streams only before their first chunk; `provider.observe(onEvent)`

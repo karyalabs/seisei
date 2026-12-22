@@ -12,8 +12,9 @@ a request to the cloud that the app did not allow.
 
 A provider is on-device when its `ProviderAvailability.capabilities` contains
 `ModelCapability.onDeviceInference`. Every other provider is cloud. Apple
-Foundation Models in `system` mode is on-device; `pcc` mode and
-`OpenAiCompatibleProvider` are cloud.
+Foundation Models and Gemini Nano are on-device, and so is an
+`OpenAiCompatibleProvider` with `runsOnDevice: true`. The other providers are
+cloud.
 
 ## Rules
 
@@ -45,6 +46,8 @@ order, availability, requested capabilities, and privacy:
   that passed the checks and then threw a `SeiseiException` while generating.
 - When nothing can serve the request, `generate` throws the last provider's
   `SeiseiException`.
+- `cancelled` and `refused` stop routing: the app gave up, or a model said no
+  and another one should not be asked instead.
 
 ## Tests
 

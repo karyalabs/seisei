@@ -72,12 +72,17 @@ final class ModelHttpClient {
 
   /// Posts [body] to [url] and returns the JSON object in each server-sent
   /// event, up to a `[DONE]` marker. Events that are not objects are skipped.
+  ///
+  /// [onDone] is called at the marker. A stream that closes without one may
+  /// have been cut off; providers whose API has no other sign of a complete
+  /// reply check for it.
   Stream<JsonMap> postForEvents(
     Uri url, {
     required JsonMap body,
     required FutureOr<Map<String, String>> Function() headers,
     required GenerationAbort abort,
     required SeiseiException Function(HttpFailure failure) onFailure,
+    void Function()? onDone,
   }) async* {
     final response = await _send(
       url,
@@ -97,7 +102,11 @@ final class ModelHttpClient {
         } on Object catch (error) {
           throw _lost(error, url, abort);
         }
-        if (!hasNext || events.current == '[DONE]') return;
+        if (!hasNext) return;
+        if (events.current == '[DONE]') {
+          onDone?.call();
+          return;
+        }
         if (_decode(events.current) case final JsonMap event) yield event;
       }
     } finally {

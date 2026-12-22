@@ -12,7 +12,7 @@ final session = AgentSession(
 );
 
 final run = client.run(
-  GenerationRequest(prompt: 'Move the weather tile right', decode: (r) => '$r'),
+  GenerationRequest.text('Move the weather tile right'),
   tools: session.tools(),
 );
 ```

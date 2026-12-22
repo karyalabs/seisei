@@ -1,5 +1,9 @@
 ## Unreleased
 
+- **Breaking:** `AppActionBridge.tools()` names each tool after its action id
+  with every character a model API rejects replaced by `_`, so
+  `notes.create` becomes `notes_create`. Events and saved run logs carry the
+  new name; the action is still invoked by its id.
 - **Breaking:** wire decoders (`AppActionDefinition.fromJson`,
   `AppEntityQueryInvocation.fromJson`) throw kiso's `DecodeException`, with
   a JSON Pointer to the bad field.

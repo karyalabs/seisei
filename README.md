@@ -1,157 +1,113 @@
 # Seisei
 
-Typed AI contracts for Flutter apps.
+Typed AI for Dart and Flutter apps. Ask a model for text or for one of your
+own Dart types, on the device first and in the cloud only when you allow it.
 
-Seisei is an early experimental set of Dart and Flutter packages for adding AI
-features to apps without hand-writing the same prompt handling, response
-parsing, schema checks, test fakes, and platform glue each time.
+<!-- readme-snippet: check -->
+```dart
+import 'package:seisei/seisei.dart';
+import 'package:seisei_apple/seisei_apple.dart';
+import 'package:seisei_apple_flutter/seisei_apple_flutter.dart';
 
-The core packages stay provider-neutral. Apple Foundation Models, App Intents,
-Flutter runtime bridges, and renderer adapters live in optional packages.
+final client = SeiseiClient(
+  provider: AppleFoundationModelsProvider(
+    backend: MethodChannelAppleFoundationModelsBackend(),
+  ),
+);
 
-To try structured output without a model, run the
-[offline example](examples/basic_cli/README.md). It asks for a summary,
-checks that the reply has a `text` field of type `String` and decodes it
-into a Dart object.
+Future<String> suggestName() async {
+  final reply = await client.generateText('Suggest a name for a hiking app.');
+  return reply.value;
+}
+```
 
-## Why
+This runs on Apple's on-device model, with no key and no network. The same
+code runs on Gemini Nano, Ollama, OpenAI, Anthropic or Gemini: change the
+provider, not the request.
 
-Flutter apps should be able to treat model output as app data, not loose text.
-Seisei lets an app define the shape it expects in Dart, ask a model for that
-shape, and reject the response if it does not validate.
+With a schema, the reply is checked before your code sees it:
 
-It currently focuses on:
+```dart
+final trip = await client.generateStructured(
+  prompt: 'Plan a day hike near Pune.',
+  schema: Trip.schema,
+  fromJson: Trip.fromJson,
+);
+print(trip.value.title);
+```
 
-- typed structured generation and validation
-- provider routing and capability checks
-- deterministic test doubles
-- Apple Foundation Models integration
-- App Intents and tool-call bridges
-- rich content output as tagflow documents, streamed or structured
+What you get:
 
-## Getting started
+- **Text and structured output**, whole or streamed, with typed partial
+  values while the model is still writing.
+- **Privacy in code.** Requests stay on the device by default. A
+  `SeiseiRouter` moves on to a cloud model only if you turn that on.
+- **Tools and runs.** Typed tools that declare their effect, and a run you can
+  watch, approve, cancel, save and replay. They work on on-device models too.
+- **Conversations** with history, retry, undo and saving.
+- **Typed errors** that say what to do next, and one retry policy for every
+  provider.
+- **Tests without a model**, through scripted providers and replayed runs.
 
-Pick the provider you want and follow its package README; each one starts
-with a "Getting started" section that ends in a working request:
+## Quick links
 
-- [`seisei`](packages/seisei/README.md): a typed, schema-checked reply from
-  a local model in one file.
-- [`seisei_openai`](packages/seisei_openai/README.md): OpenAI and any
-  compatible server, including Ollama and LM Studio.
-- [`seisei_anthropic`](packages/seisei_anthropic/README.md): Claude models
-  through the Anthropic Messages API.
-- [`seisei_gemini`](packages/seisei_gemini/README.md): Gemini models
-  through the Google Gemini API.
-- [`seisei_apple`](packages/seisei_apple/README.md): Apple Foundation Models
-  in a Flutter app on iOS and macOS, with
-  [`seisei_apple_flutter`](packages/seisei_apple_flutter/README.md).
-- [`seisei_tagflow`](packages/seisei_tagflow/README.md): streamed Markdown
-  and structured output as tagflow documents, rendered with
-  `tagflow_flutter`.
-- [`seisei_test`](packages/seisei_test/README.md): scripted providers for
-  tests.
+- [Getting started and the core API](packages/seisei/README.md)
+- [Migrating to 1.0](docs/migrating-to-1.0.md)
+- [Chat example](examples/chat/README.md): streaming Markdown, structured
+  cards and an app action in one Flutter app
+- [Offline example](examples/basic_cli/README.md): structured output from the
+  command line, with no model
+- [Specs](docs/specs) and [contributor guide](AGENTS.md)
 
-For everything together in one app (streaming Markdown, structured cards and
-an app action), run the [chat example](examples/chat/README.md).
+## Packages
 
-## Current Packages
+Start with `seisei` and the provider you want. Every package shares one
+version.
 
-This workspace contains:
+| Package | What it does |
+| --- | --- |
+| [`seisei`](packages/seisei/README.md) | Client, requests, schemas, tools, runs, conversations, routing and retries |
+| **On-device models** | |
+| [`seisei_apple`](packages/seisei_apple/README.md) | Apple Foundation Models provider |
+| [`seisei_apple_flutter`](packages/seisei_apple_flutter/README.md) | Its iOS and macOS plugin |
+| [`seisei_android`](packages/seisei_android/README.md) | Gemini Nano provider |
+| [`seisei_android_flutter`](packages/seisei_android_flutter/README.md) | Its Android plugin (ML Kit) |
+| **Cloud and local servers** | |
+| [`seisei_openai`](packages/seisei_openai/README.md) | OpenAI, Azure OpenAI, OpenRouter, Ollama, LM Studio and other compatible servers |
+| [`seisei_anthropic`](packages/seisei_anthropic/README.md) | Claude models through the Anthropic API |
+| [`seisei_gemini`](packages/seisei_gemini/README.md) | Gemini models through the Google Gemini API |
+| [`seisei_chatgpt`](packages/seisei_chatgpt/README.md) | Sign in with ChatGPT, billed to the person's plan |
+| [`seisei_http`](packages/seisei_http/README.md) | HTTP parts for writing your own provider |
+| **App features** | |
+| [`seisei_generator`](packages/seisei_generator/README.md) | Schemas and decoders from annotated classes |
+| [`seisei_tagflow`](packages/seisei_tagflow/README.md) | Model output as tagflow documents, rendered with `tagflow_flutter` |
+| [`seisei_kata`](packages/seisei_kata/README.md) | kata agent sessions as tools |
+| [`seisei_intents`](packages/seisei_intents/README.md) | App actions as tools, and App Intents source generation |
+| [`seisei_intents_flutter`](packages/seisei_intents_flutter/README.md) | The iOS and macOS bridge for App Intents |
+| [`seisei_apple_intents`](packages/seisei_apple_intents/README.md) | Swift package for hand-written or generated App Intents |
+| [`seisei_test`](packages/seisei_test/README.md) | Scripted providers, run replay and matchers |
 
-- `seisei`: shared Dart API, `SeiseiClient`, provider contracts, tools,
-  responses, structured output schemas and validation, and provider routing
-  with fallback, availability checks, and privacy modes
-- `seisei_test`: deterministic mocks, fake streams, fixtures, and test utilities
-- `seisei_generator`: `build_runner` generator that derives `ObjectSchema`
-  definitions and typed decoders from `@GenerateSchema` classes
-- `seisei_apple`: Apple Foundation Models provider boundary with an `fm` CLI
-  backend for local development probes (pure Dart)
-- `seisei_apple_flutter`: the iOS/macOS Flutter plugin and method-channel
-  backend for `seisei_apple`
-- `seisei_openai`: OpenAI-compatible chat completions provider (OpenAI, Azure
-  OpenAI, OpenRouter, Ollama, LM Studio) with JSON-schema structured output,
-  SSE streaming, and tool calls
-- `seisei_anthropic`: Anthropic Messages API provider with structured
-  output, SSE streaming, and tool calls
-- `seisei_gemini`: Google Gemini API provider with structured output, SSE
-  streaming, and tool calls
-- `seisei_intents`: app-action contracts, tool-call mapping, fake bridges,
-  and Apple App Intent source generation (pure Dart)
-- `seisei_intents_flutter`: the Flutter method-channel runtime bridge and
-  iOS/macOS plugin for App Intent action invocation and host-backed entity
-  queries
-- `seisei_tagflow`: model output as tagflow documents (pure Dart):
-  streamed Markdown, a block schema for structured output, and streaming
-  document patches, under a content policy. Render with `tagflow_flutter`.
-  Not on pub.dev until tagflow is
+Packages ending in `_flutter` are plugins. The other Dart packages are pure
+Dart, so they also work in command-line tools and on servers.
 
-All packages share one version.
+`seisei_schema`, `seisei_router`, `seisei_flutter_intents` and `seisei_ui` are
+discontinued. The [migration guide](docs/migrating-to-1.0.md) says what
+replaced them.
 
-`seisei_schema`, `seisei_router` and `seisei_flutter_intents` were merged into
-the packages above; their final releases in `packages/discontinued/` only
-re-export the new homes (see `docs/package-consolidation.md`). `seisei_ui`'s
-final release has no API, and `seisei_flutter`, never published, is retired
-in `packages/discontinued/`: both are replaced by `seisei_tagflow` with
-`tagflow_flutter`.
+## Status
 
-Optional native support packages include:
-
-- `SeiseiAppleIntents`: Swift package helpers for handwritten or generated-source App Intents, app-owned executor injection, method-channel wire payloads, and App Shortcut / package registration on Apple platforms
-
-Future packages may include:
-
-- Bridges to renderers other than tagflow.
-
-## Examples
-
-- [`examples/chat`](examples/chat): Flutter chat app that streams answers from
-  any configured provider (offline demo, OpenAI-compatible, or Apple
-  Foundation Models) and renders them with `seisei_tagflow` and
-  `TagflowView`, plus a structured-output card rendered as a tagflow
-  document and an App Intent action.
-- [`examples/basic_cli`](examples/basic_cli): offline command-line example of
-  typed structured generation.
+Seisei is on its way to 1.0 and is not stable yet. pub.dev still has the
+older `0.1.0-dev` packages; the API described here is on the `rebuild` branch.
+It needs Dart 3.14 or Flutter 3.50.
 
 ## Development
-
-The workspace includes Flutter packages, so full validation requires a Flutter
-SDK even though `seisei`, `seisei_test`, `seisei_openai`, and
-`seisei_generator` are pure Dart.
 
 ```sh
 dart tool/validate.dart
 ```
 
-The validation command runs dependency resolution, formatting, static analysis,
-Dart package tests, Flutter plugin tests, the offline CLI example, and, on
-macOS, `swift test` for `SeiseiAppleIntents`.
-
-Local Apple Foundation Models smoke checks are available on macOS 27 machines that provide `/usr/bin/fm`:
-
-```sh
-dart tool/validate.dart --local-afm
-```
-
-These checks are local smoke tests, not CI gates. They call through the real
-Seisei provider path where the host machine supports Apple Foundation Models.
-See `packages/seisei_apple/README.md` for Apple-specific setup and PCC notes.
-
-## Design Principles
-
-- Dart-first API, native where it matters
-- Typed outputs over unstructured strings
-- Capability detection instead of OS assumptions
-- On-device preference without cloud lock-in
-- Testability as a first-class feature
-- Privacy policies expressed in code
-
-## Status
-
-Seisei is alpha software. The repo has compilable package boundaries,
-deterministic tests, schema-backed generation contracts, structured streaming
-patches, Apple Foundation Models plumbing, App Intent source generation, a
-Flutter App Intents runtime bridge, and a bridge to tagflow documents.
-
-The project does not yet provide cloud providers, production RAG, broad renderer
-integration, or a fully managed App Intents extension lifecycle. Host apps still
-own trading, compliance, business logic, entitlements, and native target setup.
+This formats, analyzes, compiles the README examples and runs every test. It
+needs Flutter, because the workspace includes plugins. On macOS it also runs
+the Swift tests. On a Mac with `/usr/bin/fm`,
+`dart tool/validate.dart --local-afm` tries the real on-device model. See
+[AGENTS.md](AGENTS.md) for the rest.
