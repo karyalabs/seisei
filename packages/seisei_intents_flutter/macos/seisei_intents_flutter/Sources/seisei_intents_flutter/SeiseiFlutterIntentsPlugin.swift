@@ -95,7 +95,7 @@ public final class SeiseiFlutterIntentsEngineHost {
     )
     // Flutter keeps one call per channel until Dart listens, and drops the
     // rest. The system can send several while the engine starts.
-    channel.resizeChannelBuffer(16)
+    channel.resizeBuffer(16)
     self.engine = engine
     self.channel = channel
     return channel
