@@ -58,9 +58,11 @@ Schema is converted when it stays in the common subset (objects with
 `number` with bounds, `boolean`, `array` with `items`); nested objects are named
 after their path. Otherwise, as for objects that take fields they do not name
 (`additionalProperties`), the model writes the arguments as a JSON string,
-described with the raw schema, and text that is not a JSON object is a bad call.
-The model is told what was wrong with a bad call and tries again, as on any
-provider. An empty schema means no arguments.
+described with the raw schema. An empty schema means no arguments.
+
+A call that does not match, or names no tool, comes back with
+`ToolCall.argumentsError`. A run tells the model what was wrong and nobody is
+asked to approve it, as on any provider.
 
 ## Constraints
 

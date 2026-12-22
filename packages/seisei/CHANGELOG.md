@@ -38,8 +38,11 @@
   first few lines, partial values come after every 1 to 2 percent of new text.
 - An availability check that throws counts as unavailable, and one that hangs
   ends with the request's timeout or cancellation.
-- Emulated tools let the model correct bad arguments instead of failing the run,
-  and reach the providers of a router inside `withRetry` or `observe`.
+- `ToolCall.argumentsError` says why a provider could not read a call's
+  arguments. A run sends it back to the model, with native and emulated tools,
+  where bad JSON used to fail the run with `decodeFailed`. If you handle
+  `response.toolCalls` without a `Run`, do not run a call that has it.
+- `withEmulatedTools()` reaches the providers of a router inside `withRetry` or `observe`.
 - Structured output is found when the model writes a sentence around the object.
   A number too large for a double fails with `decodeFailed`.
 - `Run.cancel` ends the run at once, and no tool starts after it. Tool calls
@@ -56,7 +59,7 @@
 - Add `package:seisei/provider.dart`, a library for provider authors:
   `checkCanServe` for capability and privacy checks, `decodeText`,
   `decodeValue` and `decodePartial` on requests, `ReplyStream` and
-  `PartialJsonParser` for streamed structured output, `parseToolArguments`,
+  `PartialJsonParser` for streamed structured output, `parseToolCall`,
   `buildResponse`, which refuses a cut-off tool call, and `GenerationAbort`.
   HTTP providers can also use `package:seisei_http`.
 - Add `SeiseiClient.generateText` and `GenerationRequest.text`, which need no

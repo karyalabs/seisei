@@ -123,8 +123,8 @@ final class ReplayProvider implements SeiseiProvider {
 /// expect(run.log.events, saved.events);
 /// ```
 ///
-/// A run that was cancelled while it waited for an approval is cancelled at
-/// the same point. Otherwise it throws a [StateError] when the new run asks
+/// A run that was cancelled is cancelled after the same number of events. It
+/// throws a [StateError] when the new run asks
 /// for an approval the log never decided.
 Future<Run<T>> replayRun<T>(
   RunLog log,
@@ -151,11 +151,15 @@ Future<Run<T>> replayRun<T>(
   };
   final run = start(SeiseiClient(provider: ReplayProvider(log)));
   await for (final event in run.events) {
+    // As far as the recorded run got before the app cancelled it.
+    if (wasCancelled && run.log.events.length >= log.events.length - 1) {
+      run.cancel();
+      continue;
+    }
     if (event case ApprovalNeeded(:final call)) {
       final decided = decisions[call.id];
       if (decided == null || decided.isEmpty) {
         run.cancel();
-        if (wasCancelled) continue;
         throw StateError('The log has no decision for call "${call.id}".');
       }
       run.decide(call.id, decided.removeFirst());

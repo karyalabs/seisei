@@ -408,6 +408,44 @@ void main() {
     );
   });
 
+  test(
+    'should pass on what was wrong with arguments that are not JSON',
+    () async {
+      server.enqueue(
+        const FakeReply.sse([
+          {
+            'type': 'content_block_start',
+            'index': 0,
+            'content_block': {
+              'type': 'tool_use',
+              'id': 't',
+              'name': 'look',
+              'input': <String, Object?>{},
+            },
+          },
+          {
+            'type': 'content_block_delta',
+            'index': 0,
+            'delta': {'type': 'input_json_delta', 'partial_json': '{at: Pune}'},
+          },
+          {
+            'type': 'message_delta',
+            'delta': {'stop_reason': 'tool_use'},
+          },
+          {'type': 'message_stop'},
+        ]),
+      );
+
+      final chunks = await provider
+          .stream(_conversation(const [GenerationMessage.user('Hi')]))
+          .toList();
+
+      final call = chunks.last.toolCalls.single;
+      expect(call.arguments, isEmpty);
+      expect(call.argumentsError, contains('not valid JSON'));
+    },
+  );
+
   test('should report a missing API key as unauthorized', () async {
     final provider = AnthropicProvider(model: 'claude-sonnet-5-5', apiKey: ' ');
     final request = GenerationRequest.text(

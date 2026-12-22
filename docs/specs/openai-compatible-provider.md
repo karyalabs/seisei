@@ -126,7 +126,8 @@ tools, the response has no value and the decoder does not run.
 | any other status, or an error without one | `providerUnavailable` |
 | a refusal, or an empty content-filter reply | `refused` |
 | a structured reply cut off by the output limit | `truncated` |
-| malformed response JSON, structured reply or tool arguments | `decodeFailed` |
+| malformed response JSON or structured reply | `decodeFailed` |
+| malformed tool arguments | no error: the call has an `argumentsError` for the model |
 
 The API's error code wins over the status. When `code` is a number, as in
 llama.cpp and OpenRouter, it only repeats the status, so `type` is read instead.

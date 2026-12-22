@@ -10,6 +10,7 @@ import 'package:seisei/src/observe.dart';
 import 'package:seisei/src/output.dart';
 import 'package:seisei/src/provider.dart';
 import 'package:seisei/src/provider_availability.dart';
+import 'package:seisei/src/reply.dart';
 import 'package:seisei/src/request.dart';
 import 'package:seisei/src/response.dart';
 import 'package:seisei/src/retry.dart';
@@ -163,15 +164,15 @@ final class EmulatedTools implements SeiseiProvider {
     }
   }
 
-  /// A step that failed only because its tool arguments break the tool's
-  /// schema still names a call. Passing it on lets the run tell the model what
-  /// was wrong, as it does with native tool calls.
+  /// A step that failed only because of its tool arguments still names a call.
+  /// Passing it on lets the run tell the model what was wrong, as it does with
+  /// native tool calls.
   GenerationResponse<_Step<T>>? _recover<T>(
     _StepFormat step,
     SeiseiException error,
   ) {
     if (error.code != SeiseiErrorCode.decodeFailed) return null;
-    final call = step.callIn(error.source);
+    final call = step.callIn(error.source, error.message);
     if (call == null) return null;
     return GenerationResponse(
       value: _Step<T>.call(call),
@@ -182,9 +183,14 @@ final class EmulatedTools implements SeiseiProvider {
 
   Future<_Plan<T>> _plan<T>(GenerationRequest<T> request) async {
     final available = await checkAvailability(inner, request);
+    if (!available.isAvailable) {
+      throw SeiseiException(
+        SeiseiErrorCode.providerUnavailable,
+        available.reason ?? 'Provider "$id" is unavailable.',
+      );
+    }
     final capabilities = available.capabilities;
     final streams = capabilities.contains(ModelCapability.streaming);
-    if (!available.isAvailable) return _PassThrough(request, streams: streams);
     final multiTurn = capabilities.contains(ModelCapability.multiTurn);
     final emulate =
         request.tools.isNotEmpty &&
@@ -422,20 +428,20 @@ final class _StepFormat {
   late final ObjectSchema schema;
   late final String instructions;
 
-  /// The tool call in [raw], a step that does not match [schema], or `null`
-  /// when it holds none.
-  ToolCall? callIn(Object? raw) {
-    if (raw case {'step': final Map<Object?, Object?> step}) {
-      final arguments = _arguments[step['action']];
-      if (arguments == null || arguments.asText) return null;
-      return switch (step['arguments']) {
-        final Map<Object?, Object?> given => ToolCall(
-          id: _newCallId(),
-          name: step['action']! as String,
-          arguments: given.cast<String, Object?>(),
-        ),
-        _ => null,
-      };
+  /// The tool call in [raw], a step that was rejected because of [problem],
+  /// or `null` when it holds none.
+  ToolCall? callIn(Object? raw, String problem) {
+    if (raw case {
+      'step':
+          {'action': final String action} && final Map<Object?, Object?> step,
+    }) {
+      if (action == EmulatedTools.answerAction) return null;
+      return _arguments[action]?.read(
+            action,
+            step['arguments'],
+            problem: problem,
+          ) ??
+          ToolCall(id: _newCallId(), name: action, argumentsError: problem);
     }
     return null;
   }
@@ -450,13 +456,7 @@ final class _StepFormat {
         text: _textAnswer ? answer as String? : null,
       );
     }
-    return _Step.call(
-      ToolCall(
-        id: _newCallId(),
-        name: action,
-        arguments: _arguments[action]!.decode(step['arguments']),
-      ),
-    );
+    return _Step.call(_arguments[action]!.read(action, step['arguments']));
   }
 }
 
@@ -504,20 +504,26 @@ final class _ToolArguments {
   /// Whether the model writes the arguments as JSON text.
   final bool asText;
 
-  Map<String, Object?> decode(Object? raw) {
-    if (schema == null || raw == null) return const {};
-    if (!asText) return (raw as Map).cast<String, Object?>();
-    try {
-      final decoded = jsonDecode(raw as String);
-      if (decoded is Map) return decoded.cast<String, Object?>();
-    } on FormatException {
-      // Reported below.
+  /// The call to [tool] with the arguments [raw], where [problem] is why the
+  /// step was rejected, if it was.
+  ToolCall read(String tool, Object? raw, {String? problem}) {
+    final id = _newCallId();
+    switch (raw) {
+      case null when schema == null:
+        return ToolCall(id: id, name: tool);
+      // Models that should write text may write the object itself.
+      case final Map<Object?, Object?> object:
+        return ToolCall(
+          id: id,
+          name: tool,
+          arguments: object.cast<String, Object?>(),
+          argumentsError: asText ? null : problem,
+        );
+      case final String text when asText:
+        return parseToolCall(id: id, name: tool, arguments: text);
+      default:
+        return ToolCall(id: id, name: tool, argumentsError: problem);
     }
-    throw SeiseiException(
-      SeiseiErrorCode.decodeFailed,
-      'The tool arguments are not a JSON object.',
-      source: raw,
-    );
   }
 }
 

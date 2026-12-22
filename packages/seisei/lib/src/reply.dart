@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:kiso/kiso.dart';
 import 'package:seisei/src/error.dart';
 import 'package:seisei/src/output.dart';
+import 'package:seisei/src/partial_json.dart';
 import 'package:seisei/src/request.dart';
 import 'package:seisei/src/response.dart';
 import 'package:seisei/src/tool.dart';
@@ -149,18 +150,23 @@ extension ReplyDecoding<T> on GenerationRequest<T> {
   }
 }
 
-/// The JSON in [text], or else in its outermost braces.
+/// The JSON in [text], or else the first object in it, read as a
+/// [PartialJsonParser] previews it while it streams.
 Object? _decodeObject(String text) {
   try {
     return _decodeJson(text);
   } on FormatException {
-    final start = text.indexOf('{');
-    final end = text.lastIndexOf('}');
-    if (start < 0 || end < start) rethrow;
-    try {
-      return _decodeJson(text.substring(start, end + 1));
-    } on FormatException {
-      // The first error is about the reply as the model wrote it.
+    var start = text.indexOf('{');
+    if (start < 0) rethrow;
+    final parser = PartialJsonParser();
+    for (
+      var end = text.indexOf('}', start);
+      end >= 0;
+      end = text.indexOf('}', start)
+    ) {
+      parser.write(text.substring(start, end + 1));
+      if (parser.isDone) return parser.preview();
+      start = end + 1;
     }
     rethrow;
   }
@@ -174,38 +180,35 @@ Object? _decodeJson(String text) {
   return json;
 }
 
-/// Reads the arguments of a call to [tool] from the JSON text [source] a
-/// model wrote. Empty text means no arguments.
+/// The call to the tool [name] whose [arguments] a model wrote as JSON text.
+/// Empty text means no arguments.
 ///
-/// Fails with [SeiseiErrorCode.decodeFailed] when it is not a JSON object,
-/// or with [SeiseiErrorCode.truncated] when [finishReason] says the reply
-/// was cut off.
-JsonMap parseToolArguments(
-  String tool,
-  String source, {
+/// Text that is not a JSON object is a [ToolCall.argumentsError], so a run can
+/// tell the model. Fails with [SeiseiErrorCode.truncated] when [finishReason]
+/// says the reply was cut off.
+ToolCall parseToolCall({
+  required String id,
+  required String name,
+  required String arguments,
   FinishReason? finishReason,
 }) {
-  if (source.trim().isEmpty) return const {};
+  if (arguments.trim().isEmpty) return ToolCall(id: id, name: name);
+  String problem;
   try {
-    if (_decodeJson(source) case final JsonMap arguments) return arguments;
+    if (_decodeJson(arguments) case final JsonMap decoded) {
+      return ToolCall(id: id, name: name, arguments: decoded);
+    }
+    problem = 'The arguments are not a JSON object.';
   } on FormatException catch (error) {
     if (finishReason == FinishReason.length) {
       throw SeiseiException(
         SeiseiErrorCode.truncated,
         'The reply hit the output token limit inside the arguments for tool '
-        '"$tool".',
-        source: source,
+        '"$name".',
+        source: arguments,
       );
     }
-    throw SeiseiException(
-      SeiseiErrorCode.decodeFailed,
-      'Arguments for tool "$tool" are not valid JSON: ${error.message}',
-      source: source,
-    );
+    problem = 'The arguments are not valid JSON: ${error.message}';
   }
-  throw SeiseiException(
-    SeiseiErrorCode.decodeFailed,
-    'Arguments for tool "$tool" are not a JSON object.',
-    source: source,
-  );
+  return ToolCall(id: id, name: name, argumentsError: problem);
 }

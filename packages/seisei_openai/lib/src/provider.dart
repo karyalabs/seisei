@@ -578,8 +578,7 @@ final class _ToolCallBuilder {
   }
 
   ToolCall build(String? finishReason) {
-    final name = _name.toString();
-    return ToolCall(
+    return parseToolCall(
       // Some servers leave the id out; results are matched by it.
       id: switch (_id) {
         final id? when id.isNotEmpty => id,
@@ -587,12 +586,9 @@ final class _ToolCallBuilder {
           'call_${_random.nextInt(1 << 30).toRadixString(16)}'
               '${_random.nextInt(1 << 30).toRadixString(16)}',
       },
-      name: name,
-      arguments: parseToolArguments(
-        name,
-        _arguments.toString(),
-        finishReason: OpenAiCompatibleProvider._finishReason(finishReason),
-      ),
+      name: _name.toString(),
+      arguments: _arguments.toString(),
+      finishReason: OpenAiCompatibleProvider._finishReason(finishReason),
     );
   }
 }

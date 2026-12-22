@@ -228,31 +228,67 @@ void main() {
     ]);
   });
 
-  test('should let the model correct arguments that break the schema, under '
-      'any wrapper', () async {
-    final inner = _onDevice(const [
-      ScriptedReply.value({
-        'step': {
-          'action': 'weather',
-          'arguments': {'town': 'Oslo'},
-        },
-      }),
-      ScriptedReply.value({
-        'step': {'action': 'answer', 'answer': 'Which city?'},
-      }),
-    ]);
-    final provider = SeiseiRouter([
-      inner,
-    ]).withRetry().observe((_) {}).withEmulatedTools();
-    final run = SeiseiClient(provider: provider).run(
-      GenerationRequest.text(
-        'Weather?',
-        privacyPolicy: PrivacyPolicy.cloudAllowed,
-      ),
-      tools: [_weather],
-    );
+  test(
+    'should let the model correct a bad call without asking anyone',
+    () async {
+      final asked = <Object?>[];
+      Tool<Object?, Object?> tool(
+        String name,
+        Map<String, Object?> parameters,
+      ) => Tool.json(
+        name: name,
+        description: name,
+        effect: Effect.write,
+        parameters: parameters,
+        handler: (arguments) => arguments,
+      );
+      final tools = [
+        _weather,
+        tool('delete', {
+          'type': 'object',
+          'properties': {
+            'id': {'type': 'integer'},
+          },
+          'required': ['id'],
+        }),
+        // Outside the common subset, so the model writes text.
+        tool('open', {'type': 'object', 'additionalProperties': true}),
+      ];
+      for (final (step, message) in [
+        (
+          {
+            'action': 'delete',
+            'arguments': {'id': 'seven'},
+          },
+          'integer.expected',
+        ),
+        (
+          {'action': 'weather', 'arguments': '{"city":"Oslo"}'},
+          'object.expected',
+        ),
+        ({'action': 'weather'}, 'field.required'),
+        ({'action': 'open', 'arguments': 'nope'}, 'not valid JSON'),
+        ({'action': 'fly', 'arguments': <String, Object?>{}}, 'No tool named'),
+      ]) {
+        final inner = _onDevice([
+          ScriptedReply.value({'step': step}),
+          const ScriptedReply.value({
+            'step': {'action': 'answer', 'answer': 'Sorry.'},
+          }),
+        ]);
+        // Wrapped in everything that must not get in the way.
+        final provider = SeiseiRouter([
+          inner,
+        ]).withRetry().observe((_) {}).withEmulatedTools();
+        final run = SeiseiClient(
+          provider: provider,
+        ).run(GenerationRequest.text('Go'), tools: tools);
 
-    expect(await run.result, 'Which city?');
-    expect(inner.requests.last.prompt, contains('invalid_arguments'));
-  });
+        expect(await run.result, 'Sorry.', reason: '$step');
+        expect(inner.requests.last.prompt, contains(message));
+        asked.addAll(run.log.events.whereType<ApprovalNeeded>());
+      }
+      expect(asked, isEmpty);
+    },
+  );
 }

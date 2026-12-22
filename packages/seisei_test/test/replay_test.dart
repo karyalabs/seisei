@@ -143,4 +143,35 @@ void main() {
     expect(response.finishReason, FinishReason.stop);
     expect(response.usage?.totalTokens, 5);
   });
+
+  test('should stop where the app cancelled the recorded run', () async {
+    final ran = <String>[];
+    Run<String> start(SeiseiClient client) => client.run(
+      _request,
+      tools: [save(ran)],
+      approval: ApprovalPolicy.allowAll,
+    );
+    final recorded = start(
+      SeiseiClient(
+        provider: ScriptedProvider(
+          id: 'model',
+          replies: const [
+            ScriptedReply.toolCalls([
+              ToolCall(id: 'a', name: 'save', arguments: {'text': 'milk'}),
+              ToolCall(id: 'b', name: 'save', arguments: {'text': 'beer'}),
+            ]),
+          ],
+        ),
+      ),
+    );
+    await for (final event in recorded.events) {
+      if (event is ToolFinished) recorded.cancel();
+    }
+    ran.clear();
+
+    final replayed = await replayRun(recorded.log, start);
+
+    expect(replayed.log.events, recorded.log.events);
+    expect(ran, ['milk']);
+  });
 }

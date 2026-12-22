@@ -9,7 +9,7 @@
 ///   a response.
 /// - [ReplyStream] turns text deltas into chunks, with partial values and
 ///   patches for structured output.
-/// - [parseToolArguments] reads a tool call's arguments from JSON text.
+/// - [parseToolCall] reads a tool call whose arguments are JSON text.
 ///
 /// Providers for HTTP APIs also want `package:seisei_http`.
 library;

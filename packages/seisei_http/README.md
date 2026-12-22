@@ -117,14 +117,11 @@ final class AcmeProvider implements SeiseiProvider {
             'name': final String name,
             'arguments': final String json,
           })
-            ToolCall(
+            parseToolCall(
               id: id,
               name: name,
-              arguments: parseToolArguments(
-                name,
-                json,
-                finishReason: finishReason,
-              ),
+              arguments: json,
+              finishReason: finishReason,
             ),
       ],
       providerId: id,

@@ -518,16 +518,10 @@ final class _CallBuilder {
     }
   }
 
-  ToolCall build(FinishReason? finishReason) {
-    final name = _name ?? '';
-    return ToolCall(
-      id: _callId ?? '',
-      name: name,
-      arguments: parseToolArguments(
-        name,
-        _finalArguments ?? '$arguments',
-        finishReason: finishReason,
-      ),
-    );
-  }
+  ToolCall build(FinishReason? finishReason) => parseToolCall(
+    id: _callId ?? '',
+    name: _name ?? '',
+    arguments: _finalArguments ?? '$arguments',
+    finishReason: finishReason,
+  );
 }

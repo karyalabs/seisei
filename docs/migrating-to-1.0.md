@@ -286,7 +286,10 @@ Tool names must be 1 to 64 letters, digits, `_` or `-`. `Tool` throws an
 `run.decide` returns whether the call was still waiting instead of throwing a
 `StateError`, since a run can be cancelled while the user decides.
 `run.pendingApprovals` is the list of waiting `ToolCall`s, not their ids, and a
-call with invalid arguments goes back to the model without asking. A request
+call with invalid arguments goes back to the model without asking. That includes
+arguments that are not JSON, which used to fail with `decodeFailed`: the call now
+has an `argumentsError`. If you run `response.toolCalls` yourself, skip those. A
+request
 passed to `run` may not declare `tools` of its own; pass `Tool`s with handlers,
 to `run` or to `Conversation.sendRequest`.
 

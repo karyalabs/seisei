@@ -541,7 +541,7 @@ Implement `SeiseiProvider`, and import `package:seisei/provider.dart` next to
 - `ReplyStream` turns text deltas into chunks, with partial values and
   `outputOps` for structured output. End the stream with
   `GenerationChunk.done(response)`.
-- `parseToolArguments` reads a tool call's arguments.
+- `parseToolCall` reads a tool call whose arguments are JSON text.
 
 For an HTTP API, [`seisei_http`](../seisei_http/README.md) adds sending,
 retries, server-sent events and typed failures; its README has a whole

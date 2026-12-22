@@ -22,7 +22,8 @@ call mid-run, stop it, or replay it in a test, and tools were untyped maps.
 - For each tool call: `ToolRequested`, then `ApprovalNeeded` and
   `ApprovalDecided` when the policy asks or denies, then `ToolFinished` with the
   result the model sees. Arguments are checked before approval is asked, so
-  nobody approves a call that cannot run. Unknown tools, invalid arguments,
+  nobody approves a call that cannot run. When the model writes arguments that
+  are not JSON, the call has an `argumentsError`. Unknown tools, invalid arguments,
   denied calls and anything a handler throws, `Error`s included, become error
   results so the model can recover and a run never hangs on a tool.
 - `run.cancel()` fails the run with `cancelled` and releases any waiting
@@ -65,7 +66,7 @@ value, and any version but 2 throws it with `unsupported_version`.
 `ReplayProvider` that answers step `n` with step `n` of the log, and answers
 approvals as the log did. When a call id repeats, its decisions are used in
 order. A step that failed fails again with the recorded code and message, and a
-run cancelled at an approval is cancelled there. Tools run for real, so a replay
+cancelled run is cancelled after the same event. Tools run for real, so a replay
 checks the app's tool code against a recorded model.
 
 ## Moving to kiso

@@ -39,11 +39,10 @@ final class Conversation {
   /// [instructions], [tools], [approval], [maxSteps], [options], [timeout]
   /// and [privacyPolicy] apply to every turn.
   ///
-  /// With [maxMessages], each request carries at most that many history
-  /// messages: the oldest whole turns are left out (never a tool call
-  /// without its result), system messages in [history] are always kept, and
-  /// the newest turn is sent whole even when it alone is longer. [history]
-  /// itself keeps every message.
+  /// With [maxMessages], the oldest whole turns are left out of a request that
+  /// would carry more messages than that, the new turn included. System
+  /// messages in [history] are always kept, and the newest turn is sent whole
+  /// even when it alone is longer. [history] itself keeps every message.
   Conversation(
     this.client, {
     this.instructions,
@@ -137,7 +136,7 @@ final class Conversation {
   /// Most generations one turn may take while calling tools.
   final int maxSteps;
 
-  /// Most history messages sent with a request, or `null` for all.
+  /// Most messages sent with a request, or `null` for all.
   final int? maxMessages;
 
   /// Sampling options for turns that do not set their own.

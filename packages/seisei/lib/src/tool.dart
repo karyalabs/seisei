@@ -129,24 +129,29 @@ final class Tool<I, O> {
     input: input,
   );
 
-  /// The error result for [call] when its arguments do not match [input], or
-  /// `null` when the call can run.
+  /// The error result for [call] when its arguments could not be read or do
+  /// not match [input], or `null` when the call can run.
   ///
   /// A `Run` checks this before it asks the user to approve a call.
   ToolResult? check(ToolCall call) {
+    if (call.argumentsError case final error?) {
+      return _invalidArguments(call, [error]);
+    }
     final input = this.input;
     if (input == null) return null;
     try {
       final errors = input.validate(input.dropAbsentNulls(call.arguments));
       if (errors.isEmpty) return null;
-      return _error(call, {
-        'error': 'invalid_arguments',
-        'details': [for (final error in errors) '$error: ${error.message}'],
-      });
+      return _invalidArguments(call, [
+        for (final error in errors) '$error: ${error.message}',
+      ]);
     } on Object catch (error) {
       return _failed(call, error);
     }
   }
+
+  ToolResult _invalidArguments(ToolCall call, List<String> details) =>
+      _error(call, {'error': 'invalid_arguments', 'details': details});
 
   ToolResult _failed(ToolCall call, Object error) =>
       _error(call, {'error': 'failed', 'message': '$error'});
@@ -162,8 +167,8 @@ final class Tool<I, O> {
   /// the result for the model.
   ///
   /// Never throws: bad arguments, anything the decoder or handler throws,
-  /// and output that is not JSON-compatible
-  /// come back as a [ToolResult] with [ToolResult.isError] set.
+  /// and output that is not JSON-compatible come back as a [ToolResult] with
+  /// [ToolResult.isError] set.
   Future<ToolResult> invoke(ToolCall call) async {
     if (check(call) case final error?) return error;
     try {
@@ -219,6 +224,7 @@ final class ToolCall {
     required this.id,
     required this.name,
     this.arguments = const {},
+    this.argumentsError,
   });
 
   /// Decodes a call written by [toJson].
@@ -231,6 +237,7 @@ final class ToolCall {
       id: json['id']! as String,
       name: json['name']! as String,
       arguments: (json['arguments']! as Map).cast<String, Object?>(),
+      argumentsError: json['argumentsError'] as String?,
     );
   }
 
@@ -240,6 +247,7 @@ final class ToolCall {
       'name': StringSchema(),
       'arguments': ObjectSchema(allowUnknown: true),
     },
+    optional: {'argumentsError': StringSchema()},
   );
 
   /// Stable call identifier, used to match the [ToolResult].
@@ -251,11 +259,20 @@ final class ToolCall {
   /// JSON-compatible arguments.
   final Map<String, Object?> arguments;
 
+  /// What was wrong with the arguments when the provider could not read them,
+  /// or `null` when it could.
+  ///
+  /// Do not run such a call: [arguments] is what could be read, often nothing.
+  /// A `Run` sends this back to the model, and `Tool.invoke` returns it as an
+  /// error result.
+  final String? argumentsError;
+
   /// This call as JSON.
   Map<String, Object?> toJson() => {
     'id': id,
     'name': name,
     'arguments': arguments,
+    'argumentsError': ?argumentsError,
   };
 
   @override
@@ -263,6 +280,7 @@ final class ToolCall {
     return other is ToolCall &&
         other.id == id &&
         other.name == name &&
+        other.argumentsError == argumentsError &&
         jsonEquals(other.arguments, arguments);
   }
 

@@ -276,16 +276,22 @@ final class AnthropicProvider implements SeiseiProvider {
       );
     }
 
+    final built = [
+      for (final builder in blocks.values)
+        if (!_isDiscarded(stopReason) || !builder.isToolUse) builder,
+    ];
     yield GenerationChunk<T>.done(
       _response(
         request,
         prompt,
         _message(
           content: [
-            for (final builder in blocks.values)
-              if (!_isDiscarded(stopReason) || !builder.isToolUse)
-                builder.build(_finishReason(stopReason)),
+            for (final builder in built)
+              builder.build(_finishReason(stopReason)),
           ],
+          argumentErrors: {
+            for (final builder in built) builder.id: ?builder.argumentsError,
+          },
           stopReason: stopReason,
           model: responseModel,
           usage: usage,
@@ -468,6 +474,7 @@ final class AnthropicProvider implements SeiseiProvider {
     required String? stopReason,
     required String? model,
     required Map<String, Object?> usage,
+    Map<String, String> argumentErrors = const {},
     Object? raw,
   }) {
     final texts = [
@@ -484,6 +491,7 @@ final class AnthropicProvider implements SeiseiProvider {
               final JsonMap input => input,
               _ => const {},
             },
+            argumentsError: argumentErrors[block['id']],
           ),
     ];
     return AnthropicMessage(
@@ -666,6 +674,12 @@ final class _BlockBuilder {
     return null;
   }
 
+  /// The block's id, which only tool calls have.
+  String get id => _block['id'] as String? ?? '';
+
+  /// What was wrong with a tool call's arguments, once built.
+  String? argumentsError;
+
   Map<String, Object?> build(FinishReason? finishReason) {
     switch (_block['type']) {
       case 'text':
@@ -676,11 +690,14 @@ final class _BlockBuilder {
       case 'tool_use':
         final source = _json.toString();
         if (source.trim().isEmpty) break;
-        _block['input'] = parseToolArguments(
-          '${_block['name']}',
-          source,
+        final call = parseToolCall(
+          id: id,
+          name: '${_block['name']}',
+          arguments: source,
           finishReason: finishReason,
         );
+        _block['input'] = call.arguments;
+        argumentsError = call.argumentsError;
     }
     return _block;
   }

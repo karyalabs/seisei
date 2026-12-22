@@ -19,7 +19,7 @@ void main() {
       '{"title":"Hi"}',
       '```json\n{"title":"Hi"}\n```',
       '\n```\n{"title":"Hi"}```\n',
-      'Here it is: {"title":"Hi"} Anything else?',
+      'Here it is: {"title":"Hi"} Now replace {name}.',
     ]) {
       expect(_structured.decodeText(text), {'title': 'Hi'}, reason: text);
     }
@@ -44,7 +44,12 @@ void main() {
       );
     }
     expect(
-      () => parseToolArguments('save', '{"a"', finishReason: .length),
+      () => parseToolCall(
+        id: '1',
+        name: 'save',
+        arguments: '{"a"',
+        finishReason: .length,
+      ),
       throwsA(
         isA<SeiseiException>().having(
           (e) => e.code,
@@ -69,16 +74,9 @@ void main() {
   });
 
   test('should reject a number that cannot be written as JSON again', () {
-    expect(
-      () => parseToolArguments('save', '{"n":1e999}'),
-      throwsA(
-        isA<SeiseiException>().having(
-          (e) => e.code,
-          'code',
-          SeiseiErrorCode.decodeFailed,
-        ),
-      ),
-    );
+    final call = parseToolCall(id: '1', name: 'save', arguments: '{"n":1e999}');
+
+    expect(call.argumentsError, contains('out of range'));
     expect(PartialJsonParser().add('{"n":1e999}'), isNull);
   });
 

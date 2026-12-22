@@ -65,11 +65,11 @@ kept in `failed` until the next turn starts, `undo()` or `clear()`.
 
 ## Context limit
 
-With `maxMessages`, each request carries at most that many messages from
-history plus the new turn. Whole turns are dropped from the oldest, so a
-tool call is never separated from its result; system messages in history are
-always kept, and the new turn is sent whole even if it alone is longer.
-`history` keeps every message.
+With `maxMessages`, whole turns are dropped from the oldest when history and the
+new turn together hold more messages than that, so a tool call is never
+separated from its result. System messages in history are always kept, and the
+new turn is sent whole even if it alone is longer. `history` keeps every
+message.
 
 ## Saving
 
