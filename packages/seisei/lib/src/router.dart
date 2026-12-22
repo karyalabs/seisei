@@ -1,10 +1,13 @@
 import 'dart:async';
 
 import 'package:seisei/src/capability.dart';
+import 'package:seisei/src/emulated_tools.dart';
 import 'package:seisei/src/error.dart';
+import 'package:seisei/src/observe.dart';
 import 'package:seisei/src/provider.dart';
 import 'package:seisei/src/request.dart';
 import 'package:seisei/src/response.dart';
+import 'package:seisei/src/retry.dart';
 
 /// Explanation for a routing choice or rejection.
 final class RoutingDecision {
@@ -286,6 +289,15 @@ final class SeiseiRouter implements SeiseiProvider {
     return decisions;
   }
 
+  /// Whether [provider] is a router, also under Seisei's own wrappers.
+  static bool _isRouter(SeiseiProvider provider) => switch (provider) {
+    SeiseiRouter() => true,
+    RetryingProvider(:final inner) ||
+    ObservedProvider(:final inner) ||
+    EmulatedTools(:final inner) => _isRouter(inner),
+    _ => false,
+  };
+
   static bool _stopsRouting(SeiseiException error) {
     return error.code == SeiseiErrorCode.cancelled ||
         error.code == SeiseiErrorCode.refused;
@@ -336,11 +348,9 @@ final class SeiseiRouter implements SeiseiProvider {
     final onDevice = availability.capabilities.contains(
       ModelCapability.onDeviceInference,
     );
-    if (onDevice) {
-      return _Route(request, 'Provider runs on device.');
-    }
-
-    if (provider is SeiseiRouter &&
+    // Ahead of the on-device check: which of its providers are available can
+    // change before the nested router looks again.
+    if (_isRouter(provider) &&
         request.privacyPolicy != PrivacyPolicy.cloudAllowed &&
         !(allowCloudFallback &&
             request.privacyPolicy == PrivacyPolicy.onDevicePreferred)) {
@@ -348,6 +358,10 @@ final class SeiseiRouter implements SeiseiProvider {
         request.copyWith(privacyPolicy: PrivacyPolicy.onDeviceOnly),
         'The nested router only uses its on-device providers.',
       );
+    }
+
+    if (onDevice) {
+      return _Route(request, 'Provider runs on device.');
     }
 
     switch (request.privacyPolicy) {

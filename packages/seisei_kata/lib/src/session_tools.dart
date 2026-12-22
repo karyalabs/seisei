@@ -51,7 +51,7 @@ extension AgentSessionTools on AgentSession {
             'from': const Schema.integer(minimum: 0),
           },
         ),
-        decode: (json) => json,
+        decode: _wholeNumbers,
         effect: Effect.read,
         handler: session.describe,
       ),
@@ -76,7 +76,7 @@ extension AgentSessionTools on AgentSession {
               ),
             },
           ),
-          decode: (json) => json,
+          decode: _wholeNumbers,
           effect: applyEffect,
           handler: session.apply,
         ),
@@ -284,6 +284,22 @@ const _membership = ObjectSchema(
     ),
   },
 );
+
+/// [json] with whole doubles as ints. Some models write every number as a
+/// double, which an integer schema accepts and a cast to int does not.
+Map<String, Object?> _wholeNumbers(Map<String, Object?> json) {
+  Object? convert(Object? value) => switch (value) {
+    final double number
+        when number.isFinite && number == number.truncateToDouble() =>
+      number.toInt(),
+    final List<Object?> items => [...items.map(convert)],
+    final Map<String, Object?> map => _wholeNumbers(map),
+    _ => value,
+  };
+  return {
+    for (final MapEntry(:key, :value) in json.entries) key: convert(value),
+  };
+}
 
 Map<String, Object?> _toKata(Map<String, Object?> intent) => {
   ...intent,

@@ -305,7 +305,12 @@ final class Conversation {
             ),
           ),
         );
-    return _rerun(turn, cancellation);
+    try {
+      return _rerun(turn, cancellation);
+    } on Object {
+      _putBack(turn);
+      rethrow;
+    }
   }
 
   /// Drops the last turn from [history] (or the [failed] one, when there is

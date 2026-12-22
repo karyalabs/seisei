@@ -38,7 +38,7 @@ Stream<T> cancellableStream<T>(
   Stream<T> Function(CancellationToken cancellation) start,
 ) {
   late final StreamController<T> controller;
-  late final StreamSubscription<T> subscription;
+  StreamSubscription<T>? subscription;
   final cancellation = CancellationToken();
   var isDone = false;
   controller = StreamController<T>(
@@ -48,22 +48,29 @@ Stream<T> cancellableStream<T>(
         if (outer.isCancelled) cancellation.cancel();
         unawaited(outer.whenCancelled.then((_) => cancellation.cancel()));
       }
-      subscription = start(cancellation).listen(
-        controller.add,
-        onError: controller.addError,
-        onDone: () {
-          isDone = true;
-          controller.close().ignore();
-        },
-      );
+      void close() {
+        isDone = true;
+        controller.close().ignore();
+      }
+
+      try {
+        subscription = start(cancellation).listen(
+          controller.add,
+          onError: controller.addError,
+          onDone: close,
+        );
+      } on Object catch (error, stackTrace) {
+        controller.addError(error, stackTrace);
+        close();
+      }
     },
-    onPause: () => subscription.pause(),
-    onResume: () => subscription.resume(),
+    onPause: () => subscription?.pause(),
+    onResume: () => subscription?.resume(),
     onCancel: () {
       if (isDone) return;
       cancellation.cancel();
       // Not awaited: it completes only once the provider reacts.
-      subscription.cancel().ignore();
+      subscription?.cancel().ignore();
     },
   );
   return controller.stream;

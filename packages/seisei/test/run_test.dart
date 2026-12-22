@@ -300,6 +300,31 @@ void main() {
 
     expect(result.isError, isTrue);
   });
+
+  test('should not start the next tool when cancelled after one', () async {
+    final run =
+        SeiseiClient(
+          provider: ScriptedProvider(
+            id: 'model',
+            replies: [
+              ScriptedReply.toolCalls([
+                _call('a', 'weather'),
+                _call('b', 'save'),
+              ]),
+            ],
+          ),
+        ).run(
+          _request(),
+          tools: [_weather, _save],
+          approval: ApprovalPolicy.allowAll,
+        );
+    run.events.listen((event) {
+      if (event is ToolFinished) run.cancel();
+    });
+
+    await expectLater(run.result, throwsSeiseiError(SeiseiErrorCode.cancelled));
+    expect(_saved, isEmpty);
+  });
 }
 
 /// Streams one final chunk.

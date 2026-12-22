@@ -329,7 +329,7 @@ void main() {
           capabilities: _onDevice,
           rawValue: const {'title': 'Device'},
         ),
-      ], allowCloudFallback: true),
+      ], allowCloudFallback: true).observe((_) {}),
     ]);
 
     final response = await router.generate(

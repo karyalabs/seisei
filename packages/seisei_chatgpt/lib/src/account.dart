@@ -193,7 +193,10 @@ final class ChatGptAccount {
   Stream<ChatGptProfile?> get changes => _changes.stream;
 
   /// Loads a saved sign-in and returns who it is for, or `null`.
+  ///
+  /// Does nothing when someone is signed in already.
   Future<ChatGptProfile?> restore() async {
+    if (isSignedIn) return profile;
     _credentials = ChatGptCredentials.tryDecode(
       await store.read(_credentialsKey),
     );

@@ -409,7 +409,7 @@ void main() {
       ),
       (
         'HTTP 402 for used-up credit',
-        _json(error(402, 'RESOURCE_EXHAUSTED'), status: 402),
+        _json(error(402, 'FAILED_PRECONDITION'), status: 402),
         isA<RateLimitedException>().having((e) => e.isQuota, 'isQuota', isTrue),
       ),
       (

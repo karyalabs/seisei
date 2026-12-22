@@ -337,6 +337,8 @@ final class Run<T> {
         ),
       );
     }
+    // Again: a listener may cancel while the approval is being recorded.
+    _throwIfCancelled();
     final result = decision == null || decision.approved
         ? await _abort.guard(tool.invoke(call))
         : ToolResult(

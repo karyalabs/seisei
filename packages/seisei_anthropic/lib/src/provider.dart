@@ -117,11 +117,11 @@ final class AnthropicProvider implements SeiseiProvider {
   /// blocks, which [GenerationMessage] does not carry.
   ///
   /// Thinking is signed together with everything sent before it, and the API
-  /// rejects it after any other prefix, so each entry keeps that prefix's
-  /// fingerprint.
+  /// rejects it after any other prefix, so each entry keeps the fingerprint
+  /// of what was sent.
   final _replayed =
       <String, ({int prefix, List<Map<String, Object?>> content})>{};
-  static const _replayLimit = 32;
+  static const _replayLimit = 256;
 
   /// The Messages API URL requests are sent to.
   Uri get messagesUrl {
@@ -155,6 +155,7 @@ final class AnthropicProvider implements SeiseiProvider {
     GenerationRequest<T> request,
   ) async {
     await checkCanServe(request);
+    final prompt = _prompt(request);
     final abort = GenerationAbort(
       timeout: request.timeout,
       cancellation: request.cancellation,
@@ -163,7 +164,7 @@ final class AnthropicProvider implements SeiseiProvider {
     try {
       reply = await _http.post(
         messagesUrl,
-        body: _body(request, stream: false),
+        body: _body(request, prompt, stream: false),
         headers: _headers,
         abort: abort,
         onFailure: _httpError,
@@ -182,6 +183,7 @@ final class AnthropicProvider implements SeiseiProvider {
     }
     return _response(
       request,
+      prompt,
       _message(
         content: [...content.whereType<JsonMap>()],
         stopReason: reply['stop_reason'] as String?,
@@ -213,6 +215,7 @@ final class AnthropicProvider implements SeiseiProvider {
     GenerationRequest<T> request,
     GenerationAbort abort,
   ) async* {
+    final prompt = _prompt(request);
     final reply = ReplyStream(request, providerId: id);
     final blocks = SplayTreeMap<int, _BlockBuilder>();
     String? stopReason;
@@ -221,7 +224,7 @@ final class AnthropicProvider implements SeiseiProvider {
 
     await for (final event in _http.postForEvents(
       messagesUrl,
-      body: _body(request, stream: true),
+      body: _body(request, prompt, stream: true),
       headers: _headers,
       abort: abort,
       onFailure: _httpError,
@@ -266,6 +269,7 @@ final class AnthropicProvider implements SeiseiProvider {
     yield GenerationChunk<T>.done(
       _response(
         request,
+        prompt,
         _message(
           content: [
             for (final builder in blocks.values)
@@ -286,7 +290,8 @@ final class AnthropicProvider implements SeiseiProvider {
   };
 
   Map<String, Object?> _body<T>(
-    GenerationRequest<T> request, {
+    GenerationRequest<T> request,
+    _Prompt prompt, {
     required bool stream,
   }) {
     final extra = switch (request.metadata[requestOptionsMetadataKey]) {
@@ -295,11 +300,6 @@ final class AnthropicProvider implements SeiseiProvider {
     };
     final schema = request.schema;
     final options = request.options;
-    final system = [
-      ?request.instructions,
-      for (final message in request.messages)
-        if (message.role == GenerationRole.system) ?message.text,
-    ];
     final outputConfig = {
       if (extra['output_config'] case final JsonMap config) ...config,
       if (schema != null)
@@ -312,8 +312,8 @@ final class AnthropicProvider implements SeiseiProvider {
       ...extra,
       'model': model,
       'max_tokens': options.maxOutputTokens ?? maxOutputTokens,
-      if (system.isNotEmpty) 'system': system.join('\n\n'),
-      'messages': _messages(request.messages, _prefixes(request)),
+      'system': ?prompt.system,
+      'messages': prompt.messages,
       if (options.stopSequences.isNotEmpty)
         'stop_sequences': options.stopSequences,
       if (outputConfig.isNotEmpty) 'output_config': outputConfig,
@@ -335,29 +335,43 @@ final class AnthropicProvider implements SeiseiProvider {
     };
   }
 
+  /// The system prompt and messages of [request].
+  ///
+  /// When any replayed reply was made after another prompt than the one it
+  /// would follow now, for example because older turns were trimmed or the
+  /// tools changed, no thinking is sent at all: the API takes a conversation
+  /// with none, but not with a gap.
+  _Prompt _prompt<T>(GenerationRequest<T> request) =>
+      _promptWith(request, thinking: true) ??
+      _promptWith(request, thinking: false)!;
+
   /// Maps Seisei messages to Anthropic turns. System messages go to the
   /// top-level `system` field; consecutive turns with the same role are
   /// merged, so parallel tool results share one user turn as the API
   /// expects.
   ///
-  /// [prefixes] are the fingerprints from [_prefixes]. When any replayed
-  /// reply was made after another prefix, for example because older turns
-  /// were trimmed or the tools changed, no thinking is sent at all: the API
-  /// takes a conversation with none, but not with a gap.
-  List<Map<String, Object?>> _messages(
-    List<GenerationMessage> messages,
-    List<int> prefixes,
-  ) {
-    final replays = [
-      for (final message in messages)
-        _replayed[message.toolCalls.firstOrNull?.id],
+  /// Returns `null` when [thinking] is set and a replayed reply does not
+  /// follow exactly what was sent before it.
+  _Prompt? _promptWith<T>(
+    GenerationRequest<T> request, {
+    required bool thinking,
+  }) {
+    final system = [
+      ?request.instructions,
+      for (final message in request.messages)
+        if (message.role == GenerationRole.system) ?message.text,
     ];
-    final keepsThinking = replays.indexed.every(
-      (entry) => entry.$2 == null || entry.$2!.prefix == prefixes[entry.$1],
-    );
+    final extra = request.metadata[requestOptionsMetadataKey];
+    var prefix = jsonEncode([
+      if (extra is Map) ...[extra['system'], extra['tools']],
+      system,
+      for (final tool in request.tools)
+        [tool.name, tool.description, tool.parameters],
+    ]).hashCode;
     final turns = <({String role, List<Map<String, Object?>> content})>[];
     void add(String role, List<Map<String, Object?>> content) {
       if (content.isEmpty) return;
+      prefix = Object.hash(prefix, role, jsonEncode(content));
       if (turns.isNotEmpty && turns.last.role == role) {
         turns.last.content.addAll(content);
       } else {
@@ -365,7 +379,7 @@ final class AnthropicProvider implements SeiseiProvider {
       }
     }
 
-    for (final (index, message) in messages.indexed) {
+    for (final message in request.messages) {
       switch (message.role) {
         case GenerationRole.system:
           break;
@@ -376,11 +390,15 @@ final class AnthropicProvider implements SeiseiProvider {
               _text(message.text ?? ''),
           ]);
         case GenerationRole.assistant:
-          final replay = replays[index]?.content;
+          final replayed = _replayed[message.toolCalls.firstOrNull?.id];
+          if (thinking && replayed != null && replayed.prefix != prefix) {
+            return null;
+          }
+          final replay = replayed?.content;
           add('assistant', [
             if (replay != null)
               for (final block in replay)
-                if (keepsThinking || !_isThinking(block)) block,
+                if (thinking || !_isThinking(block)) block,
             if (replay == null) ...[
               if (message.text case final text? when text.isNotEmpty)
                 _text(text),
@@ -405,35 +423,17 @@ final class AnthropicProvider implements SeiseiProvider {
           ]);
       }
     }
-    return [
-      for (final turn in turns) {'role': turn.role, 'content': turn.content},
-    ];
+    return (
+      system: system.isEmpty ? null : system.join('\n\n'),
+      messages: [
+        for (final turn in turns) {'role': turn.role, 'content': turn.content},
+      ],
+      fingerprint: prefix,
+    );
   }
 
   static bool _isThinking(Map<String, Object?> block) =>
       block['type'] == 'thinking' || block['type'] == 'redacted_thinking';
-
-  /// Fingerprints of what comes before each message of [request], and, last,
-  /// before the reply to it: the system prompt, the tools and the messages.
-  static List<int> _prefixes<T>(GenerationRequest<T> request) {
-    int hash(Object? json) => jsonEncode(json).hashCode;
-    final extra = request.metadata[requestOptionsMetadataKey];
-    var prefix = hash([
-      if (extra is Map) ...[extra['system'], extra['tools']],
-      request.instructions,
-      for (final message in request.messages)
-        if (message.role == GenerationRole.system) message.text,
-      for (final tool in request.tools)
-        [tool.name, tool.description, tool.parameters],
-    ]);
-    return [
-      prefix,
-      for (final message in request.messages)
-        prefix = message.role == GenerationRole.system
-            ? prefix
-            : Object.hash(prefix, hash(message.toJson())),
-    ];
-  }
 
   static Map<String, Object?> _text(String text) => {
     'type': 'text',
@@ -488,6 +488,7 @@ final class AnthropicProvider implements SeiseiProvider {
 
   GenerationResponse<T> _response<T>(
     GenerationRequest<T> request,
+    _Prompt prompt,
     AnthropicMessage message,
   ) {
     if (message.stopReason == 'refusal') {
@@ -525,7 +526,7 @@ final class AnthropicProvider implements SeiseiProvider {
     );
     if (message.toolCalls.isNotEmpty) {
       _replayed[message.toolCalls.first.id] = (
-        prefix: _prefixes(request).last,
+        prefix: prompt.fingerprint,
         content: message.content,
       );
       if (_replayed.length > _replayLimit) {
@@ -652,3 +653,11 @@ final class _BlockBuilder {
     return _block;
   }
 }
+
+/// What a request sends as its prompt, and a fingerprint of it that also
+/// covers the tools.
+typedef _Prompt = ({
+  String? system,
+  List<Map<String, Object?>> messages,
+  int fingerprint,
+});

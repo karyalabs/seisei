@@ -196,12 +196,14 @@ final class RetryingProvider implements SeiseiProvider {
     try {
       for (var attempt = 1; ; attempt++) {
         abort.throwIfAborted();
-        final chunks = StreamIterator(inner.stream(request));
+        final StreamIterator<GenerationChunk<T>> chunks;
         final bool hasFirst;
+        StreamIterator<GenerationChunk<T>>? started;
         try {
+          started = chunks = StreamIterator(inner.stream(request));
           hasFirst = await abort.guard(chunks.moveNext());
         } on SeiseiException catch (error) {
-          chunks.cancel().ignore();
+          started?.cancel().ignore();
           if (abort.isAborted) throw abort.exception;
           final delay = policy.delayAfterError(attempt, error);
           if (delay == null) rethrow;

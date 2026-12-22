@@ -522,7 +522,10 @@ final class GeminiProvider implements SeiseiProvider {
       if (error['details'] case final List<Object?> list)
         ...list.whereType<JsonMap>(),
     ];
+    // The prepaid credit is used up, whatever status comes with it.
+    final isOutOfCredit = failure.status == 402;
     final code = switch (grpcStatus) {
+      _ when isOutOfCredit => SeiseiErrorCode.rateLimited,
       _ when details.any((d) => d['reason'] == 'API_KEY_INVALID') =>
         SeiseiErrorCode.unauthorized,
       'INVALID_ARGUMENT'
@@ -539,8 +542,7 @@ final class GeminiProvider implements SeiseiProvider {
       '${detail.isEmpty ? '.' : ': $detail'}',
       code: code,
       retryAfter: _retryDelay(details),
-      // 402 means the prepaid credit is used up.
-      isQuota: failure.status == 402 || _isDailyQuota(details),
+      isQuota: isOutOfCredit || _isDailyQuota(details),
       source: error.isEmpty ? null : error,
     );
   }

@@ -252,10 +252,22 @@ void main() {
     expect(meter.total.failures, 0);
     expect(meter.total.outputTokens, 1);
   });
+
+  test('should pass on a provider that throws instead of streaming', () async {
+    final client = SeiseiClient(
+      provider: _StalledProvider(error: StateError('closed')),
+    );
+
+    await expectLater(client.stream(_request()).toList(), throwsStateError);
+  });
 }
 
 /// Never answers and ignores the request's timeout and cancellation.
 final class _StalledProvider implements SeiseiProvider {
+  _StalledProvider({this.error});
+
+  /// Thrown by [stream] right away, when set.
+  final Error? error;
   GenerationRequest<Object?>? last;
 
   @override
@@ -272,8 +284,13 @@ final class _StalledProvider implements SeiseiProvider {
       Completer<GenerationResponse<T>>().future;
 
   @override
-  Stream<GenerationChunk<T>> stream<T>(GenerationRequest<T> request) async* {
+  Stream<GenerationChunk<T>> stream<T>(GenerationRequest<T> request) {
+    if (error case final error?) throw error;
     last = request;
+    return _never<T>();
+  }
+
+  Stream<GenerationChunk<T>> _never<T>() async* {
     await Completer<void>().future;
   }
 }

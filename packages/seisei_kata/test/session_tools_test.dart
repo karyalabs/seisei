@@ -69,7 +69,11 @@ void main() {
   for (final native in [true, false]) {
     test('should move a tile in one approved call '
         '${native ? 'with' : 'without'} native tool calling', () async {
-      final arguments = change('board', 0, move);
+      final arguments = {
+        ...change('board', 0, move),
+        // Small models may write every number as a double.
+        if (!native) 'revision': 0.0,
+      };
       final provider = ScriptedProvider(
         id: 'scripted',
         capabilities: {
