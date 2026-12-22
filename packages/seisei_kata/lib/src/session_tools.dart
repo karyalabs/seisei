@@ -88,12 +88,15 @@ String _applyDescription(Map<String, List<String>> intents) {
   const description =
       'Changes the app through one grant, using only intents and writable '
       'IDs that grant lists. Returns a code and the fresh grant.';
-  final grabs = intents.values.any(
-    (types) => types.contains('arrangement.grab'),
+  // An intent with an id needs the drop, which ends it.
+  final moves = intents.values.any(
+    (types) => types.contains('arrangement.drop'),
   );
-  return grabs
-      ? '$description To move or resize an item, send arrangement.grab, the '
-            'changes and arrangement.drop together in one call.'
+  return moves
+      ? '$description To move or resize an item, send one intent with its id. '
+            'Only to make several changes to it at once, send '
+            'arrangement.grab, the changes without an id and '
+            'arrangement.drop, together in one call.'
       : description;
 }
 

@@ -24,6 +24,13 @@ const List<Json> move = [
   {'type': 'arrangement.drop'},
 ];
 
+const Json moveAlone = {
+  'type': 'arrangement.nudge',
+  'id': 'weather',
+  'dx': 2,
+  'dy': null,
+};
+
 typedef Json = Map<String, Object?>;
 
 Json change(String grant, int revision, List<Object?> intents) => {
@@ -70,7 +77,8 @@ void main() {
     test('should move a tile in one approved call '
         '${native ? 'with' : 'without'} native tool calling', () async {
       final arguments = {
-        ...change('board', 0, move),
+        // Alone it needs the id, together with others a grab and a drop.
+        ...change('board', 0, native ? [moveAlone] : move),
         // Small models may write every number as a double.
         if (!native) 'revision': 0.0,
       };

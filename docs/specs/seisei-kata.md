@@ -30,9 +30,9 @@ A rejection is `{code, message, grant?}`.
     kata still rejects blank IDs.
   - `selection.update` maps IDs to flags; the model writes a list of
     `{id, selected}` and the tool makes the map.
-- **Batches.** The input is always a list. Moving a tile takes a grab, a
-  nudge and a drop, which would otherwise be three generations and three
-  approvals. kata checks the types and the revision before anything runs,
+- **Batches.** The input is always a list. One change to a tile is one intent
+  with its `id`. Several, such as a move and a resize, take a grab, the changes
+  and a drop, which would otherwise be a generation and an approval each. kata checks the types and the revision before anything runs,
   then applies in order and stops at the first rejection. The intents before
   it stay applied, so the result is `changed` with
   `stopped: {code, message}`, where the message starts with the index.

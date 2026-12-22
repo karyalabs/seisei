@@ -22,8 +22,9 @@ final run = client.run(
   `pageSize` items (25 by default) comes in pages the model can read on.
 - `kata_apply` (`Effect.write` unless you pass `applyEffect`) applies one or
   more intents through a grant at the revision the model last saw. A move is
-  one call and one approval: grab, nudge, drop. It is left out when no grant
-  allows an intent.
+  one intent with the item's id, or a grab, several changes and a drop in the
+  same call, so it needs one approval. It is left out when no grant allows an
+  intent.
 
 The apply tool's schema holds only the intents your grants allow, each with
 its own typed fields. That makes it work with native tool calling, and with
@@ -43,6 +44,7 @@ outcome comes back to the model as a `code`:
 
 An intent that ran before a rejection stays applied, as in kata itself.
 
-Revoke the session to cut the model off; the controllers and other sessions
+Call `session.revoke()` when the run ends, or to cut the model off. That also
+lets go of an item the model still holds; the controllers and other sessions
 stay as they are. Pass a `prefix` to `tools()` when a run uses more than one
 session.

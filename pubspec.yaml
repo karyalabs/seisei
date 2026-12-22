@@ -41,7 +41,7 @@ dependency_overrides:
     git:
       url: https://github.com/karyalabs/kata.git
       path: packages/kata
-      ref: 37b5d0b1a4de2e6afc330951e3c7db0510d89108
+      ref: db2298d3cec210cc8612ddab47b544bc099f3b2f
   kiso:
     git:
       url: https://github.com/karyalabs/kiso.git
