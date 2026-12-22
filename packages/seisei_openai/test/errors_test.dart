@@ -58,13 +58,13 @@ void main() {
     }
 
     test('should tell a used-up quota and a long prompt apart', () async {
+      final usedUp = isA<RateLimitedException>()
+          .having((error) => error.isQuota, 'isQuota', isTrue)
+          .having((error) => error.isRetryable, 'isRetryable', isFalse);
       for (final (code, matcher) in [
-        (
-          'insufficient_quota',
-          isA<RateLimitedException>()
-              .having((error) => error.isQuota, 'isQuota', isTrue)
-              .having((error) => error.isRetryable, 'isRetryable', isFalse),
-        ),
+        ('insufficient_quota', usedUp),
+        ('credit_balance_exhausted', usedUp),
+        ('project_spend_limit_exceeded', usedUp),
         (
           'context_length_exceeded',
           isSeiseiError(SeiseiErrorCode.contextLengthExceeded),
@@ -73,7 +73,7 @@ void main() {
         server.enqueue(
           JsonReply({
             'error': {'code': code, 'message': 'No.'},
-          }, statusCode: code == 'insufficient_quota' ? 429 : 400),
+          }, statusCode: matcher == usedUp ? 429 : 400),
         );
         await expectLater(provider.generate(_request()), throwsA(matcher));
       }
@@ -167,6 +167,40 @@ void main() {
         ),
         throwsSeiseiError(SeiseiErrorCode.truncated),
       );
+    });
+
+    test('should read content sent as a list of parts', () async {
+      const parts = [
+        {'type': 'thinking', 'thinking': <Object?>[]},
+        {'type': 'text', 'text': 'Hel'},
+        {'type': 'text', 'text': 'lo'},
+      ];
+      server
+        ..enqueue(
+          const JsonReply({
+            'choices': [
+              {
+                'message': {'content': parts, 'refusal': ''},
+                'finish_reason': 'stop',
+              },
+            ],
+          }),
+        )
+        ..enqueue(
+          const SseReply([
+            {
+              'choices': [
+                {
+                  'delta': {'content': parts},
+                  'finish_reason': 'stop',
+                },
+              ],
+            },
+          ]),
+        );
+
+      expect((await provider.generate(_request())).value, 'Hello');
+      expect((await provider.stream(_request()).last).value, 'Hello');
     });
 
     test('should wrap decoder errors as decodeFailed', () async {

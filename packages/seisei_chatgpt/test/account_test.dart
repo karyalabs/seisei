@@ -1,6 +1,7 @@
 @TestOn('vm')
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -24,7 +25,12 @@ final class _FakeOpenAi {
   Uri? lastAuthorize;
   String grantedScope = ChatGptAccount.scopes.join(' ');
   int expiresIn = 3600;
-  bool refuseRefresh = false;
+
+  /// Status and OAuth error of a refused refresh.
+  (int, String)? refreshError;
+
+  /// Held until it completes, when set.
+  Future<void>? refreshGate;
   bool refuseCode = false;
   int refuseCodeTimes = 0;
   var _issued = 0;
@@ -90,11 +96,14 @@ final class _FakeOpenAi {
             );
           break;
         }
-        if (form['grant_type'] == 'refresh_token' && refuseRefresh) {
-          response
-            ..statusCode = 400
-            ..write(jsonEncode({'error': 'refresh_token_expired'}));
-          break;
+        if (form['grant_type'] == 'refresh_token') {
+          await refreshGate;
+          if (refreshError case (final status, final error)) {
+            response
+              ..statusCode = status
+              ..write(jsonEncode({'error': error}));
+            break;
+          }
         }
         _issued++;
         response.write(
@@ -275,7 +284,7 @@ void main() {
   test('should sign out when the refresh token has expired', () async {
     openAi
       ..expiresIn = 30
-      ..refuseRefresh = true;
+      ..refreshError = (400, 'refresh_token_expired');
     final signedIn = account();
     await signedIn.signIn(openBrowser: browser);
     final changes = signedIn.changes.first;
@@ -292,6 +301,51 @@ void main() {
     );
     expect(await changes, isNull);
     expect(signedIn.isSignedIn, isFalse);
+  });
+
+  test('should stay signed in when a refresh fails for now', () async {
+    openAi.expiresIn = 30;
+    final signedIn = account();
+    await signedIn.signIn(openBrowser: browser);
+    final provider = signedIn.provider(model: 'gpt-a');
+    addTearDown(provider.close);
+
+    for (final (error, code) in [
+      ((429, 'slow_down'), SeiseiErrorCode.providerUnavailable),
+      ((503, 'server_error'), SeiseiErrorCode.providerUnavailable),
+      ((401, 'invalid_client'), SeiseiErrorCode.invalidRequest),
+    ]) {
+      openAi.refreshError = error;
+      await expectLater(
+        provider.generate(
+          GenerationRequest.text(
+            'Hi',
+            privacyPolicy: PrivacyPolicy.cloudAllowed,
+          ),
+        ),
+        throwsA(isA<SeiseiException>().having((e) => e.code, 'code', code)),
+      );
+      expect(signedIn.isSignedIn, isTrue, reason: '$error');
+    }
+  });
+
+  test('should stay signed out when a refresh ends afterwards', () async {
+    openAi.expiresIn = 30;
+    final signedIn = account();
+    await signedIn.signIn(openBrowser: browser);
+    final gate = Completer<void>();
+    openAi.refreshGate = gate.future;
+
+    final token = expectLater(
+      signedIn.accessToken(),
+      throwsA(isA<ChatGptAuthException>()),
+    );
+    await signedIn.signOut();
+    gate.complete();
+    await token;
+
+    expect(signedIn.isSignedIn, isFalse);
+    expect(await store.read('seisei_chatgpt.credentials'), isNull);
   });
 
   test('should list only the models the plan shows', () async {

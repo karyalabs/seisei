@@ -8,4 +8,6 @@
   with a `SeiseiException`.
 - `HttpFailure` reads an error reply: its JSON `error` object, a
   `SeiseiErrorCode` for its status and the `Retry-After` hint.
+- A key with characters HTTP does not allow fails with `unauthorized`, and
+  the key is never put in the error.
 - `serverSentData` decodes the `data` of server-sent events.

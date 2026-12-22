@@ -14,8 +14,9 @@ import 'package:seisei_http/src/sse.dart';
 ///
 /// - an error status goes through `onFailure`, which a provider writes to
 ///   read its API's error body;
-/// - headers that cannot be made are [SeiseiErrorCode.unauthorized], unless
-///   `headers` throws a [SeiseiException] of its own;
+/// - headers that cannot be made or sent are [SeiseiErrorCode.unauthorized],
+///   unless `headers` throws a [SeiseiException] of its own;
+/// - a URL that is not `http` or `https` is [SeiseiErrorCode.invalidRequest];
 /// - no connection, or one lost halfway, is [SeiseiErrorCode.network];
 /// - a body that is not JSON is [SeiseiErrorCode.decodeFailed].
 ///
@@ -97,8 +98,8 @@ final class ModelHttpClient {
       while (true) {
         final bool hasNext;
         try {
-          // The abort trigger ends the request, and with it this stream.
-          hasNext = await events.moveNext();
+          // Guarded as well as triggered: not every client can abort.
+          hasNext = await abort.guard(events.moveNext());
         } on Object catch (error) {
           throw _lost(error, url, abort);
         }
@@ -128,14 +129,19 @@ final class ModelHttpClient {
     required GenerationAbort abort,
     required SeiseiException Function(HttpFailure failure) onFailure,
   }) async {
+    if (!(url.isScheme('http') || url.isScheme('https')) || url.host.isEmpty) {
+      throw SeiseiException(
+        SeiseiErrorCode.invalidRequest,
+        'The base URL for $service must start with http:// or https://.',
+      );
+    }
     final encoded = jsonEncode(body);
     for (var attempt = 1; ; attempt++) {
       abort.throwIfAborted();
-      // Read again for each attempt: a token may have been refreshed.
-      final provided = await _headers(headers, abort);
-      HttpFailure? reply;
-      Object? connectionError;
+      SeiseiException failure;
       try {
+        // Read again for each attempt: a token may have been refreshed.
+        final provided = await _headers(headers, abort);
         final request =
             http.AbortableRequest('POST', url, abortTrigger: abort.trigger)
               ..headers.addAll({
@@ -147,22 +153,33 @@ final class ModelHttpClient {
         final response = await abort.guard(_client.send(request));
         final status = response.statusCode;
         if (status >= 200 && status < 300) return response;
-        reply = HttpFailure(
-          status,
-          body: await abort.guard(response.stream.bytesToString()),
-          headers: response.headers,
+        final bytes = await abort.guard(response.stream.toBytes());
+        failure = onFailure(
+          HttpFailure(
+            status,
+            body: utf8.decode(bytes, allowMalformed: true),
+            headers: response.headers,
+          ),
+        );
+      } on SeiseiException catch (error) {
+        if (abort.isAborted) throw abort.exception;
+        failure = error;
+      } on FormatException {
+        // Thrown for a header value that cannot be sent. It quotes the
+        // value, which may be a key, so it is not kept as the source.
+        throw SeiseiException(
+          SeiseiErrorCode.unauthorized,
+          'A header for $service has characters HTTP does not allow. Check '
+          'the API key for spaces or line breaks.',
         );
       } on Object catch (error) {
         if (abort.isAborted) throw abort.exception;
-        connectionError = error;
+        failure = SeiseiException(
+          SeiseiErrorCode.network,
+          'Could not reach $service at ${_address(url)}.',
+          source: error,
+        );
       }
-      final failure = reply == null
-          ? SeiseiException(
-              SeiseiErrorCode.network,
-              'Could not reach $service at ${_address(url)}.',
-              source: connectionError,
-            )
-          : onFailure(reply);
       final delay = retry?.delayAfterError(attempt, failure);
       if (delay == null) throw failure;
       await abort.guard(retry!.wait(delay));

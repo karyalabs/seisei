@@ -34,6 +34,10 @@ enum ChatGptAuthErrorCode {
 
   /// OpenAI could not be reached.
   network,
+
+  /// OpenAI answered that it is busy or failing. The sign-in is still good:
+  /// try again later.
+  unavailable,
 }
 
 /// Signing in with ChatGPT failed.
@@ -347,26 +351,32 @@ final class ChatGptAccount {
     )) {
       return credentials.accessToken;
     }
-    final refreshing = _refreshing ??= _refresh(credentials).whenComplete(
-      () => _refreshing = null,
-    );
-    return (await refreshing).accessToken;
+    return (await _refreshOnce(credentials)).accessToken;
   }
+
+  Future<ChatGptCredentials> _refreshOnce(ChatGptCredentials credentials) =>
+      _refreshing ??= _refresh(credentials).whenComplete(
+        () => _refreshing = null,
+      );
 
   /// The models the person's plan offers, in OpenAI's order.
   Future<List<ChatGptModel>> models() async {
-    final response = await _guard(
-      () async => _http.get(
+    Future<http.Response> ask(String token) => _guard(
+      () => _http.get(
         endpoints.api.replace(path: '${endpoints.api.path}/models'),
-        headers: {'authorization': 'Bearer ${await accessToken()}'},
+        headers: {'authorization': 'Bearer $token'},
       ),
     );
-    if (response.statusCode == 401) await _forget();
+    var response = await ask(await accessToken());
+    if (response.statusCode == 401) {
+      // A refresh tells a stale token from a sign-in that was revoked.
+      if (_credentials case final credentials?) {
+        response = await ask((await _refreshOnce(credentials)).accessToken);
+      }
+    }
     if (response.statusCode != 200) {
       throw ChatGptAuthException(
-        response.statusCode == 401
-            ? ChatGptAuthErrorCode.signedOut
-            : ChatGptAuthErrorCode.invalidResponse,
+        _statusCode(response.statusCode),
         'Listing models returned HTTP ${response.statusCode}.',
         source: response.body,
       );
@@ -398,9 +408,15 @@ final class ChatGptAccount {
   /// It reads a fresh token before each request. When the plan's share for
   /// this app runs out, requests fail with a `RateLimitedException` whose
   /// source has [OpenAiResponsesProvider.planUsageLimitCode].
+  ///
+  /// Requests fail with [SeiseiErrorCode.unauthorized] only when the person
+  /// has to sign in again, not when a token could not be refreshed because
+  /// the device is offline. A plan takes no temperature or output limit, so
+  /// those options are not sent.
   OpenAiResponsesProvider provider({
     required String model,
     String id = 'chatgpt',
+    RetryPolicy? retry,
     http.Client? httpClient,
   }) {
     return OpenAiResponsesProvider(
@@ -408,8 +424,25 @@ final class ChatGptAccount {
       id: id,
       baseUrl: endpoints.api,
       httpClient: httpClient,
-      headersProvider: () async => {
-        'authorization': 'Bearer ${await accessToken()}',
+      retry: retry,
+      usesChatGptPlan: true,
+      headersProvider: () async {
+        try {
+          return {'authorization': 'Bearer ${await accessToken()}'};
+        } on ChatGptAuthException catch (error) {
+          throw SeiseiException(
+            switch (error.code) {
+              ChatGptAuthErrorCode.network => SeiseiErrorCode.network,
+              ChatGptAuthErrorCode.unavailable ||
+              ChatGptAuthErrorCode.invalidResponse =>
+                SeiseiErrorCode.providerUnavailable,
+              ChatGptAuthErrorCode.rejected => SeiseiErrorCode.invalidRequest,
+              _ => SeiseiErrorCode.unauthorized,
+            },
+            error.message,
+            source: error,
+          );
+        }
       },
     );
   }
@@ -457,8 +490,9 @@ final class ChatGptAccount {
         'resource': '${endpoints.api}',
       });
     } on ChatGptAuthException catch (error) {
-      if (error.code == ChatGptAuthErrorCode.rejected) {
-        await _forget();
+      if (_endsSignIn(error.source)) {
+        // Someone may have signed in again in the meantime.
+        if (identical(_credentials, credentials)) await _forget();
         throw ChatGptAuthException(
           ChatGptAuthErrorCode.signedOut,
           'The ChatGPT sign-in has expired. Sign in again.',
@@ -466,6 +500,12 @@ final class ChatGptAccount {
         );
       }
       rethrow;
+    }
+    if (!identical(_credentials, credentials)) {
+      throw const ChatGptAuthException(
+        ChatGptAuthErrorCode.signedOut,
+        'The person signed out while the sign-in was being refreshed.',
+      );
     }
     final next = credentials.refreshed(
       accessToken: _string(tokens, 'access_token'),
@@ -490,15 +530,40 @@ final class ChatGptAccount {
     }
     if (response.statusCode != 200 || body is! Map) {
       throw ChatGptAuthException(
-        response.statusCode >= 400 && response.statusCode < 500
-            ? ChatGptAuthErrorCode.rejected
-            : ChatGptAuthErrorCode.invalidResponse,
-        'OpenAI refused the token request (HTTP ${response.statusCode})'
+        _statusCode(response.statusCode),
+        'The token request failed (HTTP ${response.statusCode})'
         '${_reason(body)}.',
         source: response.body,
       );
     }
     return body.cast<String, Object?>();
+  }
+
+  static ChatGptAuthErrorCode _statusCode(int status) => switch (status) {
+    408 || 429 || >= 500 => ChatGptAuthErrorCode.unavailable,
+    >= 400 => ChatGptAuthErrorCode.rejected,
+    _ => ChatGptAuthErrorCode.invalidResponse,
+  };
+
+  /// Whether a refused refresh's [body] says that the refresh token is no
+  /// longer good. Any other failure keeps the sign-in, as OpenAI asks.
+  static bool _endsSignIn(Object? body) {
+    if (body is! String) return false;
+    final Object? json;
+    try {
+      json = jsonDecode(body);
+    } on FormatException {
+      return false;
+    }
+    final error = json is Map ? json['error'] : null;
+    return const {
+      'invalid_grant',
+      'invalid_refresh_token',
+      'token_expired',
+      'refresh_token_expired',
+      'refresh_token_invalidated',
+      'refresh_token_reused',
+    }.contains(error is Map ? error['code'] : error);
   }
 
   Future<http.Response> _guard(Future<http.Response> Function() send) async {

@@ -1,8 +1,11 @@
 @TestOn('vm')
 library;
 
+import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:seisei/seisei.dart';
 import 'package:seisei_openai/seisei_openai.dart';
 import 'package:seisei_test/seisei_test.dart';
@@ -42,6 +45,43 @@ GenerationRequest<Map<String, Object?>> _draftRequest() {
 }
 
 void main() {
+  test('should name the output limit as each server expects', () async {
+    for (final (baseUrl, field, name) in [
+      ('https://eu.api.openai.com/v1', null, 'max_completion_tokens'),
+      (
+        'https://a.services.ai.azure.com/openai/v1',
+        null,
+        'max_completion_tokens',
+      ),
+      (
+        'https://a.openai.azure.com/openai/deployments/b',
+        null,
+        'max_tokens',
+      ),
+      ('http://localhost:11434/v1', null, 'max_tokens'),
+      ('http://localhost:11434/v1', 'num_predict', 'num_predict'),
+    ]) {
+      late Map<String, Object?> body;
+      final provider = OpenAiCompatibleProvider(
+        model: 'm',
+        baseUrl: Uri.parse(baseUrl),
+        outputLimitField: field,
+        httpClient: MockClient((request) async {
+          body = jsonDecode(request.body) as Map<String, Object?>;
+          return http.Response(jsonEncode(completionBody(content: 'Hi')), 200);
+        }),
+      );
+      await provider.generate(
+        GenerationRequest.text(
+          'Hi',
+          options: const GenerationOptions(maxOutputTokens: 9),
+          privacyPolicy: PrivacyPolicy.cloudAllowed,
+        ),
+      );
+      expect(body, containsPair(name, 9), reason: baseUrl);
+    }
+  });
+
   late FakeOpenAiServer server;
   late OpenAiCompatibleProvider provider;
 

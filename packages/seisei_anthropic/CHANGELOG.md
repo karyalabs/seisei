@@ -9,6 +9,11 @@
   by HTTP status. `retryOn` now applies. Overload (HTTP 529) is
   `providerUnavailable` and still retried.
 - The provider is built on the new `seisei_http` package.
+- A tool call cut off by `max_tokens` fails with `truncated`, and
+  `schema_enforcement_failed` with `decodeFailed`, instead of being returned.
+- `thinking` is no longer replayed after a changed prompt, such as a trimmed
+  conversation, which the API rejects.
+- A reached spend limit sets `RateLimitedException.isQuota`.
 - **Breaking:** `AnthropicRetryPolicy` is gone. `retry:` takes seisei's
   `RetryPolicy`, which adds jitter (default 0.2; pass `jitter: 0` for the
   old exact backoff) and an injectable `sleep`.

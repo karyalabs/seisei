@@ -21,13 +21,15 @@ final class HttpFailure {
   final Map<String, String> headers;
 
   /// The `error` object of a JSON [body], which is where OpenAI, Anthropic
-  /// and Google put the reason. Empty when there is none.
+  /// and Google put the reason. An `error` or `detail` that is only text
+  /// becomes its `message`. Empty when there is none.
   JsonMap get error {
     try {
       final decoded = jsonDecode(body);
       return switch (decoded is List ? decoded.firstOrNull : decoded) {
         {'error': final JsonMap error} => error,
-        {'error': final String message} => {'message': message},
+        {'error': final String message} ||
+        {'detail': final String message} => {'message': message},
         _ => const {},
       };
     } on FormatException {
@@ -40,7 +42,8 @@ final class HttpFailure {
     401 || 402 || 403 => SeiseiErrorCode.unauthorized,
     408 || 504 => SeiseiErrorCode.timeout,
     429 => SeiseiErrorCode.rateLimited,
-    >= 400 && < 500 => SeiseiErrorCode.invalidRequest,
+    // A redirect is not followed for a POST, so a 3xx means a wrong URL.
+    >= 300 && < 500 => SeiseiErrorCode.invalidRequest,
     _ => SeiseiErrorCode.providerUnavailable,
   };
 

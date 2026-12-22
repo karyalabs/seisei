@@ -48,6 +48,8 @@ void main() {
     test('should handle escapes inside strings', () {
       expect(PartialJsonParser().add(r'{"q":"say \"hi\"'), {'q': 'say "hi"'});
       expect(PartialJsonParser().add(r'{"q":"a\'), {'q': 'a'});
+      expect(PartialJsonParser().add(r'{"q":"a\ud83d'), {'q': 'a'});
+      expect(PartialJsonParser().add(r'{"q":"a\ud83d\ude00'), {'q': 'a😀'});
       expect(PartialJsonParser().add('{"q":"brace } inside'), {
         'q': 'brace } inside',
       });

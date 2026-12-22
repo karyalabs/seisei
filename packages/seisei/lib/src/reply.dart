@@ -5,6 +5,7 @@ import 'package:seisei/src/error.dart';
 import 'package:seisei/src/output.dart';
 import 'package:seisei/src/request.dart';
 import 'package:seisei/src/response.dart';
+import 'package:seisei/src/tool.dart';
 
 /// Decodes model replies for provider implementations.
 ///
@@ -14,9 +15,72 @@ import 'package:seisei/src/response.dart';
 /// that, so a decoder that throws, even a `TypeError` from a bad cast, never
 /// escapes a provider as an untyped error.
 extension ReplyDecoding<T> on GenerationRequest<T> {
+  /// Turns a finished reply into a response: its [text], decoded, or the
+  /// [toolCalls] the model made.
+  ///
+  /// Next to tool calls, text is only decoded for a free-form request; a
+  /// model that calls tools has not written its structured answer yet.
+  ///
+  /// Fails instead of passing on a reply that is not whole:
+  ///
+  /// - with [SeiseiErrorCode.truncated] when [finishReason] is
+  ///   [FinishReason.length] and the reply calls tools, since the arguments
+  ///   may be cut off, or has no text at all;
+  /// - with [SeiseiErrorCode.refused] when a content filter stopped a reply
+  ///   that calls tools.
+  GenerationResponse<T> buildResponse({
+    required String providerId,
+    required String? text,
+    List<ToolCall> toolCalls = const [],
+    FinishReason? finishReason,
+    GenerationUsage? usage,
+    Object? rawValue,
+    Map<String, Object?> metadata = const {},
+  }) {
+    final hasText = text != null && text.isNotEmpty;
+    final hasCalls = toolCalls.isNotEmpty;
+    if (finishReason == FinishReason.length && (hasCalls || !hasText)) {
+      throw SeiseiException(
+        SeiseiErrorCode.truncated,
+        hasCalls
+            ? 'The reply hit the output token limit while calling tools, so '
+                  'the calls may be incomplete.'
+            : 'The reply hit the output token limit before any text.',
+        source: rawValue,
+      );
+    }
+    if (finishReason == FinishReason.contentFilter && hasCalls) {
+      throw SeiseiException(
+        SeiseiErrorCode.refused,
+        'A content filter stopped the reply while it was calling tools.',
+        source: rawValue,
+      );
+    }
+    if (hasCalls && (schema != null || !hasText)) {
+      return GenerationResponse<T>.toolCalls(
+        toolCalls: toolCalls,
+        providerId: providerId,
+        finishReason: finishReason ?? FinishReason.toolCalls,
+        usage: usage,
+        rawValue: rawValue,
+        metadata: metadata,
+      );
+    }
+    return GenerationResponse<T>(
+      value: decodeText(text, finishReason: finishReason),
+      toolCalls: toolCalls,
+      providerId: providerId,
+      finishReason: finishReason,
+      usage: usage,
+      rawValue: rawValue,
+      metadata: metadata,
+    );
+  }
+
   /// Decodes a reply the provider has as [text].
   ///
-  /// With a [schema] the text is parsed as JSON first. Pass the reply's
+  /// With a [schema] the text is parsed as JSON first, without the code
+  /// fence some models put around it. Pass the reply's
   /// [finishReason]: a reply that hit the output limit and cannot be decoded
   /// fails with [SeiseiErrorCode.truncated] instead of
   /// [SeiseiErrorCode.decodeFailed].
@@ -70,7 +134,7 @@ extension ReplyDecoding<T> on GenerationRequest<T> {
 
   Object? _parse(String? text) {
     try {
-      return jsonDecode(text ?? '');
+      return jsonDecode(_withoutFence(text ?? ''));
     } on FormatException catch (error) {
       throw SeiseiException(
         SeiseiErrorCode.decodeFailed,
@@ -82,15 +146,34 @@ extension ReplyDecoding<T> on GenerationRequest<T> {
   }
 }
 
+/// The content of [text] when it is one Markdown code block, or [text].
+String _withoutFence(String text) => _fenced.firstMatch(text)?.group(1) ?? text;
+
+final _fenced = RegExp(r'^\s*```\w*\s*\n([\s\S]*?)\n?\s*```\s*$');
+
 /// Reads the arguments of a call to [tool] from the JSON text [source] a
 /// model wrote. Empty text means no arguments.
 ///
-/// Fails with [SeiseiErrorCode.decodeFailed] when it is not a JSON object.
-JsonMap parseToolArguments(String tool, String source) {
+/// Fails with [SeiseiErrorCode.decodeFailed] when it is not a JSON object,
+/// or with [SeiseiErrorCode.truncated] when [finishReason] says the reply
+/// was cut off.
+JsonMap parseToolArguments(
+  String tool,
+  String source, {
+  FinishReason? finishReason,
+}) {
   if (source.trim().isEmpty) return const {};
   try {
     if (jsonDecode(source) case final JsonMap arguments) return arguments;
   } on FormatException catch (error) {
+    if (finishReason == FinishReason.length) {
+      throw SeiseiException(
+        SeiseiErrorCode.truncated,
+        'The reply hit the output token limit inside the arguments for tool '
+        '"$tool".',
+        source: source,
+      );
+    }
     throw SeiseiException(
       SeiseiErrorCode.decodeFailed,
       'Arguments for tool "$tool" are not valid JSON: ${error.message}',

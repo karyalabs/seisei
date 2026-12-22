@@ -458,8 +458,9 @@ Implement `SeiseiProvider`, and import `package:seisei/provider.dart` next to
 - `checkCanServe(request)` rejects a request the provider cannot serve, for
   its capabilities, its privacy policy or an unavailable model.
 - `GenerationAbort` honours the request's `timeout` and `cancellation`.
-- `request.decodeText` and `request.decodeValue` check a finished reply and
-  decode it.
+- `request.buildResponse` turns a finished reply, its text and tool calls,
+  into a response, and refuses one that was cut off. `request.decodeText` and
+  `request.decodeValue` only check and decode.
 - `ReplyStream` turns text deltas into chunks, with partial values and
   `outputOps` for structured output. End the stream with
   `GenerationChunk.done(response)`.

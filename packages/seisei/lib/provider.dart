@@ -5,7 +5,8 @@
 ///
 /// - [ProviderCheck] rejects a request the provider cannot serve.
 /// - [GenerationAbort] stops a request on timeout or cancellation.
-/// - [ReplyDecoding] checks and decodes a finished reply.
+/// - [ReplyDecoding] checks and decodes a finished reply, and turns it into
+///   a response.
 /// - [ReplyStream] turns text deltas into chunks, with partial values and
 ///   patches for structured output.
 /// - [parseToolArguments] reads a tool call's arguments from JSON text.

@@ -67,7 +67,7 @@ requests, and tool calls on the final chunk.
 - **Images.** Images on user messages are sent before the text: bytes as
   `inlineData`, URLs as `fileData`. The API wants a media type for a URL, so
   it is guessed from the file extension (`image/jpeg` without one); send
-  bytes when that would be wrong.
+  bytes when that would be wrong. GIF images fail with `invalidRequest`.
 - **Tool loops.** Gemini 3 and later reject function calls sent back
   without their thought signatures. The provider keeps the parts of recent
   function-calling replies and replays them unchanged. Calls it no longer
@@ -77,9 +77,10 @@ requests, and tool calls on the final chunk.
   makes one up and never sends it back.
 - **Errors.** HTTP 401 and 403 and invalid keys are `unauthorized`, 429 is a
   `RateLimitedException` with `retryAfter` from the `RetryInfo` detail and
-  `isQuota` for a per-day quota, a prompt over the token limit is
+  `isQuota` for a per-day quota or used-up credit (402), a prompt over the token limit is
   `contextLengthExceeded`, other rejected requests are `invalidRequest`, no or
   a lost connection is `network`, safety finish reasons and blocked prompts
-  are `refused`, a structured reply cut off by `MAX_TOKENS` is `truncated`,
-  and a failing API is `providerUnavailable`. `retry:` retries `network`,
+  are `refused`, a structured reply, tool call or empty reply cut off by
+  `MAX_TOKENS` is `truncated`, a malformed one is `decodeFailed`, and a
+  failing API or a reply with nothing in it is `providerUnavailable`. `retry:` retries `network`,
   `timeout`, `rateLimited` (not a used-up quota) and `providerUnavailable`.

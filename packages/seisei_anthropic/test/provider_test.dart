@@ -1,6 +1,7 @@
 @TestOn('vm')
 library;
 
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:seisei/seisei.dart';
@@ -339,4 +340,106 @@ void main() {
       ),
     );
   });
+
+  test('should not return tool calls from a reply to discard', () async {
+    for (final (stopReason, code) in [
+      ('max_tokens', SeiseiErrorCode.truncated),
+      ('schema_enforcement_failed', SeiseiErrorCode.decodeFailed),
+    ]) {
+      server.enqueue(
+        FakeReply.json(
+          messageBody([
+            {'type': 'tool_use', 'id': 't', 'name': 'delete', 'input': {}},
+          ], stopReason: stopReason),
+        ),
+      );
+      await expectLater(
+        provider.generate(_conversation(const [GenerationMessage.user('Hi')])),
+        throwsA(isA<SeiseiException>().having((e) => e.code, 'code', code)),
+      );
+    }
+  });
+
+  test('should drop thinking once the prompt before it changed', () async {
+    final history = <GenerationMessage>[];
+    for (final id in ['a', 'b']) {
+      history.add(GenerationMessage.user('Question $id'));
+      server.enqueue(
+        FakeReply.json(
+          messageBody([
+            {'type': 'thinking', 'thinking': '', 'signature': 'sig-$id'},
+            {'type': 'tool_use', 'id': id, 'name': 'look', 'input': {}},
+          ], stopReason: 'tool_use'),
+        ),
+      );
+      final reply = await provider.generate(_conversation(history));
+      history.addAll([
+        GenerationMessage.assistant(toolCalls: reply.toolCalls),
+        GenerationMessage.toolResult(
+          ToolResult(callId: id, name: 'look', content: 'ok'),
+        ),
+      ]);
+    }
+
+    Future<int> thinkingSent(GenerationRequest<String> request) async {
+      server.enqueue(
+        FakeReply.json(
+          messageBody([
+            {'type': 'text', 'text': 'Done.'},
+          ]),
+        ),
+      );
+      await provider.generate(request);
+      return RegExp('"thinking"')
+              .allMatches(jsonEncode(server.requests.last.body['messages']))
+              .length ~/
+          2;
+    }
+
+    expect(await thinkingSent(_conversation(history)), 2);
+    expect(await thinkingSent(_conversation(history.sublist(3))), 0);
+    expect(
+      await thinkingSent(_conversation(history, instructions: 'New.')),
+      0,
+    );
+  });
+
+  test('should tell a reached spend limit from a rate limit', () async {
+    for (final (status, error) in [
+      (
+        429,
+        {
+          'type': 'rate_limit_error',
+          'message': 'You have reached your API usage limits: ...',
+          'details': {'error_code': 'enforced_spend_limit_reached'},
+        },
+      ),
+      (
+        400,
+        {
+          'type': 'invalid_request_error',
+          'message': 'You have reached your specified API usage limits.',
+        },
+      ),
+    ]) {
+      server.enqueue(FakeReply.json({'error': error}, statusCode: status));
+      await expectLater(
+        provider.generate(_conversation(const [GenerationMessage.user('Hi')])),
+        throwsA(
+          isA<RateLimitedException>().having((e) => e.isQuota, 'quota', isTrue),
+        ),
+      );
+    }
+  });
 }
+
+GenerationRequest<String> _conversation(
+  List<GenerationMessage> messages, {
+  String? instructions,
+}) => GenerationRequest<String>.conversation(
+  messages: [...messages],
+  instructions: instructions,
+  tools: const [ToolDefinition(name: 'look', description: 'Looks.')],
+  decode: (raw) => raw as String? ?? '',
+  privacyPolicy: PrivacyPolicy.cloudAllowed,
+);

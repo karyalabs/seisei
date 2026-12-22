@@ -1,4 +1,9 @@
+@TestOn('vm')
+library;
+
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -65,6 +70,67 @@ void main() {
       _fails(SeiseiErrorCode.rateLimited),
     );
     expect(sent, 5);
+
+    // A redirect will not go away, and neither does an odd body hide a 401.
+    replies = [() => error(307)];
+    await expectLater(post(), _fails(SeiseiErrorCode.invalidRequest));
+    replies = [
+      () => http.Response.bytes([0x7B, 0xE9], 401),
+    ];
+    await expectLater(post(), _fails(SeiseiErrorCode.unauthorized));
+    expect(sent, 7);
+  });
+
+  test('should fail before sending when a header or URL is wrong', () async {
+    // The header is only checked once there is a connection.
+    final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(server.close);
+    final real = ModelHttpClient(service: 'the test API');
+    addTearDown(real.close);
+    Future<JsonMap> send(String url) => real.post(
+      Uri.parse(url),
+      body: const {},
+      headers: () => const {'x-key': 'SECRET\n'},
+      abort: GenerationAbort(),
+      onFailure: (failure) => failure.toException('failed'),
+    );
+
+    await expectLater(
+      send('http://127.0.0.1:${server.port}'),
+      throwsA(
+        isA<SeiseiException>()
+            .having((e) => e.code, 'code', SeiseiErrorCode.unauthorized)
+            .having((e) => '$e ${e.source}', 'text', isNot(contains('SECRET'))),
+      ),
+    );
+    await expectLater(
+      send('api.test/v1'),
+      _fails(SeiseiErrorCode.invalidRequest),
+    );
+  });
+
+  test('should time out when the client cannot abort a stream', () async {
+    final stalled = StreamController<List<int>>();
+    addTearDown(stalled.close);
+    final client = ModelHttpClient(
+      service: 'the test API',
+      httpClient: MockClient.streaming(
+        (_, _) async => http.StreamedResponse(stalled.stream, 200),
+      ),
+    );
+
+    final events = client.postForEvents(
+      _url,
+      body: const {},
+      headers: () => const {},
+      abort: GenerationAbort(timeout: const Duration(milliseconds: 20)),
+      onFailure: (failure) => failure.toException('failed'),
+    );
+
+    await expectLater(
+      events.drain<void>(),
+      _fails(SeiseiErrorCode.timeout),
+    );
   });
 
   test('should keep the query out of error messages', () async {

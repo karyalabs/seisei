@@ -110,7 +110,14 @@ final class PartialJsonParser {
 
   Object? _previewToken() {
     if (_stack.last.needsKey) return _absent;
-    if (_quoted) return _token.toString();
+    if (_quoted) {
+      final text = _token.toString();
+      // An emoji escaped as two halves waits for its second half.
+      final isSplit =
+          text.isNotEmpty &&
+          text.codeUnitAt(text.length - 1) & 0xFC00 == 0xD800;
+      return isSplit ? text.substring(0, text.length - 1) : text;
+    }
     if (_token.isEmpty) return _absent;
     final text = _token.toString();
     if (text == '-') return _absent;

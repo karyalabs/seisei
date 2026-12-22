@@ -32,6 +32,25 @@ final class OpenAiApiError {
 /// gave this app is used up.
 const planUsageLimitErrorCode = 'subscription_sharing_usage_limit_exceeded';
 
+/// Codes that mean an allowance is used up, so a retry cannot help.
+const Set<String> _quotaCodes = {
+  planUsageLimitErrorCode,
+  'insufficient_quota',
+  'credit_balance_exhausted',
+  'organization_spend_limit_exceeded',
+  'project_spend_limit_exceeded',
+  'api_key_spend_limit_exceeded',
+  'organization_usage_limit_exceeded',
+};
+
+/// Codes with a 403 that signing in again does not fix.
+const Set<String> _planRejections = {
+  'subscription_sharing_user_not_eligible',
+  'subscription_sharing_route_not_supported',
+  'chatpass_v2_scope_not_authorized',
+  'chatpass_v2_invalid_authorization_context',
+};
+
 /// Maps an OpenAI-style [error] object to a [SeiseiException] whose source
 /// is an [OpenAiApiError].
 ///
@@ -44,8 +63,10 @@ SeiseiException openAiException(
   HttpFailure? failure,
   Object? raw,
 }) {
-  final code = (error['code'] ?? error['type'])?.toString();
-  final message = error['message'] as String?;
+  final type = error['type']?.toString();
+  final code = error['code']?.toString() ?? type;
+  final message = error['message']?.toString();
+  final isQuota = _quotaCodes.contains(code) || type == 'insufficient_quota';
   final planLimit = code == planUsageLimitErrorCode;
   final status = failure?.status;
   final reported = status == null ? 'failed' : 'returned HTTP $status';
@@ -55,14 +76,22 @@ SeiseiException openAiException(
               'Raise the limit in ChatGPT settings, under Usage.'
         : '$service $reported${message == null ? '.' : ': $message'}',
     code: switch (code) {
-      planUsageLimitErrorCode ||
-      'insufficient_quota' ||
-      'rate_limit_exceeded' => SeiseiErrorCode.rateLimited,
+      _ when isQuota => SeiseiErrorCode.rateLimited,
+      'rate_limit_exceeded' ||
+      'rate_limit_error' ||
+      'slow_down' => SeiseiErrorCode.rateLimited,
       'invalid_api_key' || 'token_expired' => SeiseiErrorCode.unauthorized,
       'context_length_exceeded' => SeiseiErrorCode.contextLengthExceeded,
+      _ when _planRejections.contains(code) => SeiseiErrorCode.invalidRequest,
+      // Without an HTTP status, only the error itself says who is at fault.
+      final code?
+          when status == null &&
+              (code.startsWith('invalid_') ||
+                  type == 'invalid_request_error') =>
+        SeiseiErrorCode.invalidRequest,
       _ => null,
     },
-    isQuota: planLimit || code == 'insufficient_quota',
+    isQuota: isQuota,
     source: OpenAiApiError(
       code: code,
       message: message ?? '$service $reported.',

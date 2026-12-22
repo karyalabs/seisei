@@ -100,9 +100,9 @@ from another provider:
 - Call `checkCanServe` first in `generate` and `stream`. Report a capability
   only if the provider honours it; a request is never served in part.
 - Make one `GenerationAbort` per request and close it in a `finally`.
-- Finish with `request.decodeText` (or `decodeValue`), pass it the finish
-  reason so a cut-off reply is `truncated`, and stream through `ReplyStream`
-  with `GenerationChunk.done` last.
+- Finish with `request.buildResponse` and pass it the finish reason, so a
+  cut-off reply or tool call is `truncated`. Stream through `ReplyStream` with
+  `GenerationChunk.done` last.
 - HTTP providers send through `ModelHttpClient` and build failures with
   `HttpFailure.toException`, passing `code` only for what the status does not
   say, such as `contextLengthExceeded`. Set `isQuota` when an allowance is

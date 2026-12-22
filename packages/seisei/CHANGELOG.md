@@ -24,8 +24,8 @@
 - Add `package:seisei/provider.dart`, a library for provider authors:
   `checkCanServe` for capability and privacy checks, `decodeText`,
   `decodeValue` and `decodePartial` on requests, `ReplyStream` and
-  `PartialJsonParser` for streamed structured output, `parseToolArguments`
-  and `GenerationAbort`. HTTP providers can also use `package:seisei_http`.
+  `PartialJsonParser` for streamed structured output, `parseToolArguments`,
+  `buildResponse`, which refuses a cut-off tool call, and `GenerationAbort`. HTTP providers can also use `package:seisei_http`.
 - Add `SeiseiClient.generateText` and `GenerationRequest.text`, which need no
   decoder, and `GenerationRequest.decodeAsText`.
 - `SeiseiClient.generateStructured` takes `images`.

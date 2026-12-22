@@ -28,14 +28,15 @@ final class GeminiProvider implements SeiseiProvider {
   /// removed.
   GeminiProvider({
     required this.model,
-    required this._apiKey,
+    required String apiKey,
     Uri? baseUrl,
     this.headers = const {},
     RetryPolicy? retry,
     this.id = 'gemini',
     Set<ModelCapability>? capabilities,
     http.Client? httpClient,
-  }) : baseUrl = baseUrl ?? defaultBaseUrl,
+  }) : _apiKey = apiKey.trim(),
+       baseUrl = baseUrl ?? defaultBaseUrl,
        capabilities = Set.unmodifiable(
          (capabilities ?? defaultCapabilities).difference({
            ModelCapability.onDeviceInference,
@@ -141,7 +142,7 @@ final class GeminiProvider implements SeiseiProvider {
         'No model is configured for the Gemini provider.',
       );
     }
-    if (_apiKey.trim().isEmpty) {
+    if (_apiKey.isEmpty) {
       return const ProviderAvailability.unavailable(
         'No API key is configured for the Gemini provider.',
       );
@@ -349,17 +350,24 @@ final class GeminiProvider implements SeiseiProvider {
           'fileUri': url.toString(),
         },
       },
+      null when image.mimeType == 'image/gif' => throw _noGif,
       null => {
         'inlineData': {'mimeType': image.mimeType, 'data': image.base64Data},
       },
     };
   }
 
+  static const _noGif = SeiseiException(
+    SeiseiErrorCode.invalidRequest,
+    'The Gemini API does not take GIF images. Send a PNG, JPEG or WebP.',
+  );
+
   /// The API wants a media type next to every file URL, and an image URL
   /// carries none, so it is read from the path. `image/jpeg` is the guess
-  /// for a path without a known extension.
+  /// for a path without a known extension. GIF is not supported.
   static String _imageMimeType(Uri url) {
     final path = url.path.toLowerCase();
+    if (path.endsWith('.gif')) throw _noGif;
     return switch (path.substring(path.lastIndexOf('.') + 1)) {
       'png' => 'image/png',
       'webp' => 'image/webp',
@@ -437,21 +445,26 @@ final class GeminiProvider implements SeiseiProvider {
       null => null,
       'STOP' when message.toolCalls.isNotEmpty => FinishReason.toolCalls,
       'STOP' => FinishReason.stop,
-      'MAX_TOKENS' => FinishReason.length,
+      'MAX_TOKENS' || 'CONTINUATION' => FinishReason.length,
       _ => FinishReason.other,
     };
-    if (message.text == null && message.toolCalls.isNotEmpty) {
-      return GenerationResponse<T>.toolCalls(
-        toolCalls: message.toolCalls,
-        providerId: id,
-        finishReason: finishReason ?? FinishReason.toolCalls,
-        usage: usage,
-        rawValue: message,
-        metadata: metadata,
+    if (_failures.contains(message.finishReason)) {
+      throw SeiseiException(
+        SeiseiErrorCode.decodeFailed,
+        'Gemini wrote a reply that cannot be used (${message.finishReason}).',
+        source: message,
       );
     }
-    return GenerationResponse<T>(
-      value: request.decodeText(message.text, finishReason: finishReason),
+    final isEmpty = (message.text ?? '').isEmpty && message.toolCalls.isEmpty;
+    if (isEmpty && (finishReason == null || finishReason == .other)) {
+      throw SeiseiException(
+        SeiseiErrorCode.providerUnavailable,
+        'Gemini sent no reply (${message.finishReason ?? 'no candidate'}).',
+        source: message,
+      );
+    }
+    return request.buildResponse(
+      text: message.text,
       toolCalls: message.toolCalls,
       providerId: id,
       finishReason: finishReason,
@@ -471,6 +484,18 @@ final class GeminiProvider implements SeiseiProvider {
     'IMAGE_SAFETY',
     'IMAGE_PROHIBITED_CONTENT',
     'IMAGE_RECITATION',
+    'LANGUAGE',
+    'ESCALATION',
+    'PUP_LIMITED_DISABLED',
+  };
+
+  /// Finish reasons that mean the model wrote something unusable.
+  static const _failures = {
+    'MALFORMED_FUNCTION_CALL',
+    'MALFORMED_RESPONSE',
+    'UNEXPECTED_TOOL_CALL',
+    'TOO_MANY_TOOL_CALLS',
+    'MISSING_THOUGHT_SIGNATURE',
   };
 
   static GenerationUsage _usage(Map<String, Object?> usage) {
@@ -491,8 +516,8 @@ final class GeminiProvider implements SeiseiProvider {
   /// Maps a Google API `error` object, from an HTTP error body or a stream
   /// event, to a [SeiseiException].
   static SeiseiException _apiError(HttpFailure failure, JsonMap error) {
-    final grpcStatus = error['status'] as String?;
-    final detail = error['message'] as String? ?? '';
+    final grpcStatus = error['status']?.toString();
+    final detail = error['message']?.toString() ?? '';
     final details = [
       if (error['details'] case final List<Object?> list)
         ...list.whereType<JsonMap>(),
@@ -514,7 +539,8 @@ final class GeminiProvider implements SeiseiProvider {
       '${detail.isEmpty ? '.' : ': $detail'}',
       code: code,
       retryAfter: _retryDelay(details),
-      isQuota: _isDailyQuota(details),
+      // 402 means the prepaid credit is used up.
+      isQuota: failure.status == 402 || _isDailyQuota(details),
       source: error.isEmpty ? null : error,
     );
   }

@@ -8,7 +8,7 @@
   (URLs) parts before the text, and the provider reports
   `ModelCapability.imageInput`.
 - Map API failures to `SeiseiErrorCode`: `unauthorized`, `rateLimited` (with
-  `RetryInfo` delays, and `isQuota` for a per-day quota), `timeout`,
+  `RetryInfo` delays, and `isQuota` for a per-day quota or used-up credit), `timeout`,
   `cancelled`, `refused` (safety finish reasons and blocked prompts),
   `truncated`, `contextLengthExceeded`, `invalidRequest` and `network`.
 - `retry:` takes seisei's `RetryPolicy`.

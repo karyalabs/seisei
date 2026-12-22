@@ -50,5 +50,12 @@ When the app has used the share of the plan the person allowed, requests
 fail with a `RateLimitedException` that has `isQuota` set. `RetryPolicy` never
 retries it; send the person to `ChatGptAccount.usageSettings`.
 
+A failed token refresh ends the sign-in only when OpenAI says the refresh
+token is no longer good. Offline, requests fail with `network`, and when
+OpenAI is busy with `providerUnavailable`; the person stays signed in.
+
+A plan takes no `temperature` or `maxOutputTokens`, so the provider does not
+send them.
+
 Requests leave the device, so they need `PrivacyPolicy.cloudAllowed` or a
 router with `allowCloudFallback: true`.

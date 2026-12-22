@@ -408,6 +408,26 @@ void main() {
         ),
       ),
       (
+        'HTTP 402 for used-up credit',
+        _json(error(402, 'RESOURCE_EXHAUSTED'), status: 402),
+        isA<RateLimitedException>().having((e) => e.isQuota, 'isQuota', isTrue),
+      ),
+      (
+        'a malformed function call',
+        _json(_candidate([], finishReason: 'MALFORMED_FUNCTION_CALL')),
+        _code(SeiseiErrorCode.decodeFailed),
+      ),
+      (
+        'thinking that used up MAX_TOKENS',
+        _json(_candidate([], finishReason: 'MAX_TOKENS')),
+        _code(SeiseiErrorCode.truncated),
+      ),
+      (
+        'a reply without candidates',
+        _json(const <String, Object?>{}),
+        _code(SeiseiErrorCode.providerUnavailable),
+      ),
+      (
         'a safety finish reason',
         _json(_candidate([], finishReason: 'SAFETY')),
         _code(SeiseiErrorCode.refused),

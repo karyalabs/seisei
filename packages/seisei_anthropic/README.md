@@ -54,11 +54,15 @@ final chunk.
   reports `ModelCapability.imageInput`.
 - **Tool loops.** The provider keeps the content of recent tool-calling
   replies, `thinking` blocks included, and sends it back unchanged when the
-  conversation repeats those calls.
+  conversation repeats those calls. The API only takes `thinking` after the
+  exact prompt it was made for, so when older turns were trimmed or the tools
+  or instructions changed, the replies are sent without it.
 - **Errors.** HTTP 401 and 403 and billing errors are `unauthorized`, 429 is
-  a `RateLimitedException` with `retryAfter`, a prompt that is too long is
+  a `RateLimitedException` with `retryAfter`, or with `isQuota` when a spend
+  limit is reached, a prompt that is too long is
   `contextLengthExceeded`, other rejected requests are `invalidRequest`, no or
   a lost connection is `network`, `stop_reason: refusal` is `refused`, a
-  structured reply cut off by `max_tokens` is `truncated`, and an overloaded
+  structured reply or tool call cut off by `max_tokens` is `truncated`,
+  `stop_reason: schema_enforcement_failed` is `decodeFailed`, and an overloaded
   or failing API is `providerUnavailable`. `retry:` retries `network`,
   `timeout`, `rateLimited` and `providerUnavailable`.

@@ -51,8 +51,8 @@ final class AcmeProvider implements SeiseiProvider {
         abort: abort,
         onFailure: _failure,
       );
-      return GenerationResponse<T>(
-        value: request.decodeText(reply['text'] as String?),
+      return request.buildResponse(
+        text: reply['text'] as String?,
         providerId: id,
         rawValue: reply,
       );
@@ -77,10 +77,7 @@ final class AcmeProvider implements SeiseiProvider {
         if (event['delta'] case final String delta) yield reply.add(delta);
       }
       yield GenerationChunk.done(
-        GenerationResponse<T>(
-          value: request.decodeText(reply.text),
-          providerId: id,
-        ),
+        request.buildResponse(text: reply.text, providerId: id),
       );
     } finally {
       abort.close();
@@ -124,7 +121,8 @@ in `checkCanServe`, and a router moves on.
 | What happened | Code |
 | --- | --- |
 | No connection, or one lost during the reply | `network` |
-| `headers` threw | `unauthorized`, or the `SeiseiException` it threw |
+| `headers` threw, or a header value HTTP does not allow | `unauthorized`, or the `SeiseiException` that `headers` threw |
+| A URL that is not `http` or `https` | `invalidRequest` |
 | The request's timeout or cancellation | `timeout`, `cancelled` |
 | A reply or event that is not valid JSON | `decodeFailed` |
 | An error status | what `onFailure` returns |
@@ -136,13 +134,13 @@ in `checkCanServe`, and a router moves on.
 | 401, 402, 403 | `unauthorized` |
 | 408, 504 | `timeout` |
 | 429 | `rateLimited`, with the `Retry-After` hint |
-| any other 4xx | `invalidRequest` |
+| any other 4xx, or a redirect | `invalidRequest` |
 | anything else | `providerUnavailable` |
 
 Pass `isQuota: true` for a 429 that means an allowance is used up, so it is
 not retried.
 
-The `RetryPolicy` decides on that code. A reply that has started is never
+The `RetryPolicy` decides on that code, also for an exception from `headers`. A reply that has started is never
 retried. Error messages name the URL without its query, which can hold a key.
 
 ## Tests

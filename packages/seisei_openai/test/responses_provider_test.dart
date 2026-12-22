@@ -217,6 +217,58 @@ void main() {
       provider.generate(structured()),
       throwsSeiseiError(SeiseiErrorCode.providerUnavailable),
     );
+
+    for (final (event, code) in [
+      (
+        {
+          'type': 'error',
+          'error': {'code': 'context_length_exceeded', 'message': 'Long.'},
+        },
+        SeiseiErrorCode.contextLengthExceeded,
+      ),
+      (
+        {'type': 'error', 'code': 'rate_limit_exceeded', 'message': 'Slow.'},
+        SeiseiErrorCode.rateLimited,
+      ),
+      (
+        {
+          'type': 'response.failed',
+          'response': {
+            'error': {'code': 'invalid_prompt', 'message': 'No.'},
+          },
+        },
+        SeiseiErrorCode.invalidRequest,
+      ),
+    ]) {
+      server.enqueue(SseReply([event]));
+      await expectLater(
+        provider.generate(structured()),
+        throwsSeiseiError(code),
+      );
+    }
+  });
+
+  test('should leave out what a ChatGPT plan rejects', () {
+    final plan = OpenAiResponsesProvider(model: 'm', usesChatGptPlan: true);
+    addTearDown(plan.close);
+    final request = GenerationRequest<String>.conversation(
+      messages: const [
+        GenerationMessage.system('Be kind.'),
+        GenerationMessage.user('Hi'),
+      ],
+      options: const GenerationOptions(temperature: 0, maxOutputTokens: 9),
+      decode: (raw) => '$raw',
+    );
+
+    final body = plan.requestBody(request);
+
+    expect(body.keys, isNot(contains('temperature')));
+    expect(body.keys, isNot(contains('max_output_tokens')));
+    expect((body['input']! as List).first, {
+      'role': 'developer',
+      'content': 'Be kind.',
+    });
+    expect(provider.requestBody(request), containsPair('temperature', 0));
   });
 
   test('should report truncation when the output limit cuts JSON', () async {

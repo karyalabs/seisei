@@ -95,13 +95,13 @@ error, `source` is an `OpenAiApiError` with its code and message.
 | Unreachable server, or a stream lost halfway | `network` |
 | 401, 402 or 403, `invalid_api_key`, or `headersProvider` threw | `unauthorized` |
 | 429 | `rateLimited`, with `retryAfter` from `Retry-After` |
-| `insufficient_quota`, or the ChatGPT plan limit | `rateLimited` with `isQuota` |
+| Used-up credit, a spend or usage limit, or the ChatGPT plan limit | `rateLimited` with `isQuota` |
 | `context_length_exceeded` | `contextLengthExceeded` |
 | Any other 4xx, such as an unknown model | `invalidRequest` |
 | 408 or 504 | `timeout` |
 | Any other 5xx | `providerUnavailable` |
 | A refusal, or an empty content-filter reply | `refused` |
-| A structured reply cut off by the output limit | `truncated` |
+| A structured reply, a tool call or an empty reply cut off by the output limit | `truncated` |
 
 `retry: RetryPolicy()` retries `network`, `timeout`, `rateLimited` and
 `providerUnavailable`, with exponential backoff and jitter, and never a
@@ -174,8 +174,15 @@ metadata: {
 },
 ```
 
-`maxOutputTokens` is sent as `max_completion_tokens` to OpenAI and Azure
-OpenAI, whose newer models require it, and as `max_tokens` to other servers.
+`maxOutputTokens` is sent as `max_completion_tokens` to OpenAI and to Azure's
+`/openai/v1` API, whose newer models require it, and as `max_tokens` to other
+servers. For a reasoning model behind an Azure deployment URL, pass
+`outputLimitField: 'max_completion_tokens'`.
+
+`OpenAiResponsesProvider(usesChatGptPlan: true)` leaves out `temperature` and
+`maxOutputTokens`, which OpenAI rejects on requests billed to a ChatGPT plan.
+In tool loops the Responses provider sends calls and results back, but not the
+model's reasoning items.
 
 In strict mode every field is listed as required and optional fields accept
 `null`. A `null` for a field that is optional and not nullable is dropped

@@ -23,7 +23,8 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
   ///
   /// [apiKey] is sent as a bearer token. [headersProvider] runs before every
   /// attempt and its headers win, so it can supply a short-lived token
-  /// instead. [capabilities] defaults to [defaultCapabilities].
+  /// instead. [capabilities] defaults to [defaultCapabilities]. Set
+  /// [usesChatGptPlan] when the token bills a person's ChatGPT plan.
   OpenAiResponsesProvider({
     required this.model,
     Uri? baseUrl,
@@ -33,6 +34,7 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
     this.id = 'openai_responses',
     this.store = false,
     this.strictSchemas = true,
+    this.usesChatGptPlan = false,
     RetryPolicy? retry,
     Set<ModelCapability>? capabilities,
     http.Client? httpClient,
@@ -108,6 +110,15 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
 
   /// Whether response schemas use strict mode.
   final bool strictSchemas;
+
+  /// Whether requests are billed to a person's ChatGPT plan, which takes
+  /// fewer options than an API key.
+  ///
+  /// When set, [GenerationOptions.temperature] and
+  /// [GenerationOptions.maxOutputTokens] are not sent, since OpenAI rejects
+  /// requests that have them, and system messages are sent with the
+  /// `developer` role. `ChatGptAccount.provider` sets this.
+  final bool usesChatGptPlan;
 
   /// Retries for rate limits and transient server errors, or `null` to fail
   /// on the first error. The plan usage limit is never retried.
@@ -190,7 +201,7 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
       responsesUrl,
       body: requestBody(request),
       headers: () async => {
-        if (apiKey case final key? when key.isNotEmpty)
+        if (apiKey?.trim() case final key? when key.isNotEmpty)
           'authorization': 'Bearer $key',
         ...headers,
         ...?await headersProvider?.call(),
@@ -208,11 +219,10 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
     GenerationRequest<T> request,
     OpenAiResponse reply,
   ) {
-    final onlyTools = reply.text == null && reply.toolCalls.isNotEmpty;
     final finishReason = switch (reply.incompleteReason) {
       'max_output_tokens' => FinishReason.length,
       'content_filter' => FinishReason.contentFilter,
-      null when onlyTools => FinishReason.toolCalls,
+      null when reply.toolCalls.isNotEmpty => FinishReason.toolCalls,
       null => FinishReason.stop,
       _ => FinishReason.other,
     };
@@ -229,25 +239,14 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
             inputTokens: (reply.usage['input_tokens'] as num?)?.toInt(),
             outputTokens: (reply.usage['output_tokens'] as num?)?.toInt(),
           );
-    final metadata = {statusMetadataKey: reply.status};
-    if (onlyTools) {
-      return GenerationResponse<T>.toolCalls(
-        toolCalls: reply.toolCalls,
-        providerId: id,
-        finishReason: finishReason,
-        usage: usage,
-        rawValue: reply,
-        metadata: metadata,
-      );
-    }
-    return GenerationResponse<T>(
-      value: request.decodeText(reply.text, finishReason: finishReason),
+    return request.buildResponse(
+      text: reply.text,
       toolCalls: reply.toolCalls,
       providerId: id,
       finishReason: finishReason,
       usage: usage,
       rawValue: reply,
-      metadata: metadata,
+      metadata: {statusMetadataKey: reply.status},
     );
   }
 
@@ -261,8 +260,10 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
       'input': [for (final message in request.messages) ..._input(message)],
       'store': store,
       'stream': true,
-      'temperature': ?options.temperature,
-      'max_output_tokens': ?options.maxOutputTokens,
+      if (!usesChatGptPlan) ...{
+        'temperature': ?options.temperature,
+        'max_output_tokens': ?options.maxOutputTokens,
+      },
       if (schema != null)
         'text': {
           'format': {
@@ -295,7 +296,10 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
   List<Map<String, Object?>> _input(GenerationMessage message) {
     return switch (message.role) {
       GenerationRole.system => [
-        {'role': 'system', 'content': message.text},
+        {
+          'role': usesChatGptPlan ? 'developer' : 'system',
+          'content': message.text,
+        },
       ],
       GenerationRole.user when message.images.isNotEmpty => [
         {
@@ -405,7 +409,12 @@ final class _ResponseBuilder {
           _ => const {},
         }, event);
       case 'error':
-        throw _failure(event, event);
+        // OpenAI documents the fields on the event itself, but also sends
+        // them nested as in an HTTP error.
+        throw _failure(switch (event['error']) {
+          final JsonMap error => error,
+          _ => {...event}..remove('type'),
+        }, event);
     }
     return '';
   }
@@ -430,7 +439,14 @@ final class _ResponseBuilder {
     return OpenAiResponse(
       status: status,
       text: _text.isEmpty ? null : _text.toString(),
-      toolCalls: [for (final call in _calls.values) call.build()],
+      toolCalls: [
+        for (final call in _calls.values)
+          call.build(
+            _incompleteReason == 'max_output_tokens'
+                ? FinishReason.length
+                : null,
+          ),
+      ],
       incompleteReason: _incompleteReason,
       usage: _usage,
     );
@@ -456,12 +472,16 @@ final class _CallBuilder {
     }
   }
 
-  ToolCall build() {
+  ToolCall build(FinishReason? finishReason) {
     final name = _name ?? '';
     return ToolCall(
       id: _callId ?? '',
       name: name,
-      arguments: parseToolArguments(name, _finalArguments ?? '$arguments'),
+      arguments: parseToolArguments(
+        name,
+        _finalArguments ?? '$arguments',
+        finishReason: finishReason,
+      ),
     );
   }
 }

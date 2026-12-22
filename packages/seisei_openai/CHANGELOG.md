@@ -13,9 +13,17 @@
   `RateLimitedException.isQuota`, and are never retried.
 - `RetryPolicy` decides by `SeiseiErrorCode`, as `withRetry` does, instead of
   by HTTP status. `retryOn` now applies.
-- `maxOutputTokens` is sent as `max_completion_tokens` to `api.openai.com`
-  and `*.openai.azure.com`, which newer models require, and as `max_tokens`
-  to every other server.
+- `maxOutputTokens` is sent as `max_completion_tokens` to `api.openai.com`,
+  its regional hosts and Azure's `/openai/v1` API, which newer models require,
+  and as `max_tokens` to every other server. `outputLimitField` overrides it.
+- A tool call cut off by the output limit fails with `truncated` instead of
+  being returned with missing arguments, and so does an empty reply.
+- OpenAI's credit, spend and usage limit codes set `isQuota`. Errors nested in
+  a Responses `error` event keep their code.
+- Replies whose `content` is a list of parts, as Mistral sends, are read, and
+  text next to a tool call no longer fails a request with a schema.
+- Add `OpenAiResponsesProvider.usesChatGptPlan`, which leaves out the options
+  OpenAI rejects on requests billed to a ChatGPT plan.
 - Failures from both providers have an `OpenAiApiError` as their source when
   the server sent an error.
 - A chat completions stream that closes with neither a `finish_reason` nor

@@ -27,6 +27,7 @@ final class OpenAiCompatibleProvider implements SeiseiProvider {
   /// bearer token; servers that authenticate differently, such as Azure
   /// OpenAI's `api-key`, can use [headers] instead. [queryParameters] are
   /// added to every request URL, for example Azure's `api-version`.
+  /// [outputLimitField] overrides the name `maxOutputTokens` is sent under.
   ///
   /// [capabilities] lists what the configured model supports. It defaults to
   /// [defaultCapabilities]; remove any the model or server lacks so routing
@@ -51,6 +52,7 @@ final class OpenAiCompatibleProvider implements SeiseiProvider {
     this.headersProvider,
     RetryPolicy? retry,
     this.streamUsage = true,
+    this.outputLimitField,
     Set<ModelCapability>? capabilities,
     http.Client? httpClient,
   }) : assert(
@@ -144,6 +146,14 @@ final class OpenAiCompatibleProvider implements SeiseiProvider {
   ///
   /// Turn this off for servers that reject `stream_options`.
   final bool streamUsage;
+
+  /// The body field [GenerationOptions.maxOutputTokens] is sent as.
+  ///
+  /// When it is `null`, that is `max_completion_tokens` for the OpenAI API
+  /// and Azure's `/openai/v1` API, whose newer models take nothing else, and
+  /// `max_tokens` for every other server. Set it to `max_completion_tokens`
+  /// for a reasoning model behind an Azure deployment URL.
+  final String? outputLimitField;
 
   /// Extra query parameters added to every request URL.
   final Map<String, String> queryParameters;
@@ -256,11 +266,11 @@ final class OpenAiCompatibleProvider implements SeiseiProvider {
       onDone: () => finished = true,
     )) {
       _throwIfError(event);
-      responseModel = event['model'] as String? ?? responseModel;
+      responseModel = _string(event['model']) ?? responseModel;
       if (event['usage'] case final JsonMap reported) usage = reported;
       final choice = _firstChoice(event);
       if (choice == null) continue;
-      finishReason = choice['finish_reason'] as String? ?? finishReason;
+      finishReason = _string(choice['finish_reason']) ?? finishReason;
       final delta = choice['delta'];
       if (delta is! JsonMap) continue;
       if (delta['refusal'] case final String text) refusal.write(text);
@@ -270,7 +280,8 @@ final class OpenAiCompatibleProvider implements SeiseiProvider {
           toolCalls.putIfAbsent(index, _ToolCallBuilder.new).add(call);
         }
       }
-      if (delta['content'] case final String text when text.isNotEmpty) {
+      final text = _content(delta['content']);
+      if (text != null && text.isNotEmpty) {
         yield reply.add(text, rawValue: event);
       }
     }
@@ -288,7 +299,9 @@ final class OpenAiCompatibleProvider implements SeiseiProvider {
         request,
         OpenAiCompletion(
           content: reply.text,
-          toolCalls: [for (final call in toolCalls.values) call.build()],
+          toolCalls: [
+            for (final call in toolCalls.values) call.build(finishReason),
+          ],
           finishReason: finishReason,
           model: responseModel,
           usage: usage,
@@ -309,21 +322,8 @@ final class OpenAiCompatibleProvider implements SeiseiProvider {
       finishReasonMetadataKey: ?completion.finishReason,
       if (completion.usage.isNotEmpty) usageMetadataKey: completion.usage,
     };
-    if (completion.content == null && completion.toolCalls.isNotEmpty) {
-      return GenerationResponse<T>.toolCalls(
-        toolCalls: completion.toolCalls,
-        providerId: id,
-        finishReason: finishReason,
-        usage: usage,
-        rawValue: completion,
-        metadata: metadata,
-      );
-    }
-    return GenerationResponse<T>(
-      value: request.decodeText(
-        completion.content,
-        finishReason: finishReason,
-      ),
+    return request.buildResponse(
+      text: completion.content,
       toolCalls: completion.toolCalls,
       providerId: id,
       finishReason: finishReason,
@@ -333,7 +333,7 @@ final class OpenAiCompatibleProvider implements SeiseiProvider {
     );
   }
 
-  FinishReason? _finishReason(String? reason) {
+  static FinishReason? _finishReason(String? reason) {
     return switch (reason) {
       null => null,
       'stop' => FinishReason.stop,
@@ -362,7 +362,7 @@ final class OpenAiCompatibleProvider implements SeiseiProvider {
       );
     }
     if (completion.finishReason == 'content_filter' &&
-        completion.content == null &&
+        (completion.content ?? '').isEmpty &&
         completion.toolCalls.isEmpty) {
       throw SeiseiException(
         SeiseiErrorCode.refused,
@@ -373,19 +373,22 @@ final class OpenAiCompatibleProvider implements SeiseiProvider {
   }
 
   Future<Map<String, String>> _headers() async => {
-    if (apiKey case final key? when key.isNotEmpty)
+    if (apiKey?.trim() case final key? when key.isNotEmpty)
       'authorization': 'Bearer $key',
     ...headers,
     ...?await headersProvider?.call(),
   };
 
   /// OpenAI's newer models only take `max_completion_tokens`; most other
-  /// servers only know the older `max_tokens`.
+  /// servers, and Azure's dated API versions, only know `max_tokens`.
   String get _outputLimitField {
+    if (outputLimitField case final field?) return field;
     final host = baseUrl.host;
-    return host == 'api.openai.com' || host.endsWith('.openai.azure.com')
-        ? 'max_completion_tokens'
-        : 'max_tokens';
+    final isOpenAi =
+        host == 'api.openai.com' || host.endsWith('.api.openai.com');
+    final isAzureV1 =
+        host.endsWith('.azure.com') && baseUrl.path.startsWith('/openai/v1');
+    return isOpenAi || isAzureV1 ? 'max_completion_tokens' : 'max_tokens';
   }
 
   Map<String, Object?> _body<T>(
@@ -484,16 +487,20 @@ final class OpenAiCompatibleProvider implements SeiseiProvider {
         source: body,
       );
     }
+    final finishReason = _string(choice?['finish_reason']);
     return OpenAiCompletion(
-      content: message['content'] as String?,
-      refusal: message['refusal'] as String?,
+      content: _content(message['content']),
+      refusal: switch (message['refusal']) {
+        final String refusal when refusal.isNotEmpty => refusal,
+        _ => null,
+      },
       toolCalls: [
         if (message['tool_calls'] case final List<Object?> calls)
           for (final call in calls.whereType<JsonMap>())
-            (_ToolCallBuilder()..add(call)).build(),
+            (_ToolCallBuilder()..add(call)).build(finishReason),
       ],
-      finishReason: choice?['finish_reason'] as String?,
-      model: body['model'] as String?,
+      finishReason: finishReason,
+      model: _string(body['model']),
       usage: switch (body['usage']) {
         final JsonMap usage => usage,
         _ => const {},
@@ -501,6 +508,19 @@ final class OpenAiCompatibleProvider implements SeiseiProvider {
       raw: body,
     );
   }
+
+  static String? _string(Object? value) => value is String ? value : null;
+
+  /// The text of a message's `content`, which some servers, such as Mistral
+  /// with reasoning on, send as a list of typed parts.
+  static String? _content(Object? content) => switch (content) {
+    final String text => text,
+    final List<Object?> parts => [
+      for (final part in parts)
+        if (part case {'type': 'text', 'text': final String text}) text,
+    ].join(),
+    _ => null,
+  };
 
   static JsonMap? _firstChoice(JsonMap body) => switch (body['choices']) {
     [final JsonMap choice, ...] => choice,
@@ -554,12 +574,16 @@ final class _ToolCallBuilder {
     }
   }
 
-  ToolCall build() {
+  ToolCall build(String? finishReason) {
     final name = _name.toString();
     return ToolCall(
       id: _id ?? '',
       name: name,
-      arguments: parseToolArguments(name, _arguments.toString()),
+      arguments: parseToolArguments(
+        name,
+        _arguments.toString(),
+        finishReason: OpenAiCompatibleProvider._finishReason(finishReason),
+      ),
     );
   }
 }
