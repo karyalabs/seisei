@@ -607,16 +607,15 @@ final class _ReplyBuilder {
       final isThought = next['thought'] == true;
       if (value is String && !isThought) text.write(value);
       final last = parts.isEmpty ? null : parts.last;
-      // Join adjacent text deltas of the same kind, keeping any signature.
+      // Join adjacent text deltas of the same kind. A signature belongs to
+      // the part it came in, so a signed part is never joined to another.
       if (value is String &&
           last != null &&
           last['text'] is String &&
           (last['thought'] == true) == isThought &&
-          !last.containsKey('thoughtSignature')) {
+          !last.containsKey('thoughtSignature') &&
+          !next.containsKey('thoughtSignature')) {
         last['text'] = '${last['text']}$value';
-        if (next['thoughtSignature'] case final Object signature) {
-          last['thoughtSignature'] = signature;
-        }
       } else {
         parts.add(next);
       }

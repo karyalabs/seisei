@@ -294,9 +294,20 @@ void main() {
         },
         'thoughtSignature': 'sig',
       };
+      // A signature has to go back in the part it came in.
+      final said = [
+        {'text': 'Let me look.'},
+        {'text': '', 'thoughtSignature': 'text sig'},
+      ];
       replies.add(
         _sse([
-          _candidate([call]),
+          _candidate([
+            {'text': 'Let me '},
+          ]),
+          _candidate([
+            {'text': 'look.'},
+          ]),
+          _candidate([said.last, call]),
         ]),
       );
 
@@ -350,7 +361,7 @@ void main() {
       expect(contents.sublist(1), [
         {
           'role': 'model',
-          'parts': [call],
+          'parts': [...said, call],
         },
         {
           'role': 'user',

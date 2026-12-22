@@ -28,7 +28,7 @@ final class GeminiMessage {
 
   /// The candidate's parts as the API returned them, thought signatures
   /// included. For a stream they are assembled from the events, with
-  /// adjacent text parts joined.
+  /// adjacent text parts joined unless one is signed.
   final List<Map<String, Object?>> parts;
 
   /// The candidate's finish reason, such as `STOP`, `MAX_TOKENS` or
