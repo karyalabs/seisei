@@ -9,7 +9,8 @@ This package is pure Dart. It holds `GeminiNanoProvider` and the
 
 - Provider id: `android_gemini_nano`. Inference stays on the device.
 - Capabilities when available: structured generation, streaming, on-device
-  inference and `seed`. No tools, conversations or stop sequences.
+  inference and `seed`. No native tools, conversations or stop sequences;
+  wrap the provider with `withEmulatedTools()` for both (see below).
 - Unavailable reasons are stable strings: `android_unsupported_os`,
   `gemini_nano_unsupported_device`, `gemini_nano_not_downloaded`,
   `gemini_nano_downloading` and `aicore_not_ready`. A downloadable model is
@@ -42,3 +43,19 @@ Future<String> summarise(GeminiNanoBackend backend, String note) async {
   return response.value;
 }
 ```
+
+## Tools and conversations
+
+Gemini Nano has no tool calling. `withEmulatedTools()` from `seisei` turns
+each run step into one structured generation, so `client.run` with tools
+works on the device:
+
+```dart
+final provider = GeminiNanoProvider(backend: backend).withEmulatedTools();
+final run = SeiseiClient(provider: provider).run(request, tools: [weather]);
+```
+
+The conversation so far, tool results included, goes into one prompt, so
+keep tools few and their descriptions short. Small models pick better from
+three tools than from ten.
+

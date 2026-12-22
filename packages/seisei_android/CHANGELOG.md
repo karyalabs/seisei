@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Runs with tools work through `provider.withEmulatedTools()` from
+  `seisei`.
 - **Breaking:** structured output uses kiso's `ObjectSchema`, sent in the
   prompt with `toJsonSchema()`. `JsonStructuredOutput.encodeSchema` is gone,
   and `parse` throws `SeiseiException` with `decodeFailed` instead of

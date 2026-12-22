@@ -174,6 +174,26 @@ The session keeps the instructions of its first request, and its requests
 must not overlap. `FmCliBackend` has no sessions, so a session on it fails
 with `unsupportedCapability`.
 
+### Tools
+
+Foundation Models in Seisei has structured output but no native tool
+calling. Wrap the provider with `withEmulatedTools()` from `seisei` and
+`client.run` with tools works on the device:
+
+```dart
+final provider = AppleFoundationModelsProvider(
+  backend: MethodChannelAppleFoundationModelsBackend(),
+).withEmulatedTools();
+final run = SeiseiClient(provider: provider).run(request, tools: [weather]);
+```
+
+Each step is one guided generation whose schema is a tagged union: call one
+tool with its arguments, or answer. The conversation so far, tool results
+included, is written into the prompt, so wrap the plain provider rather
+than an `openSession()` one. Every nested object in a tool's input schema
+needs a `name`, as for any Foundation Models schema; the tool's top-level
+input and the answer are named for you.
+
 ### Structured streaming
 
 Schema-backed streams preserve raw intermediate structured snapshots and decode

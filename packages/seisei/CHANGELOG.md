@@ -1,5 +1,11 @@
 ## Unreleased
 
+- `EmulatedTools` and `provider.withEmulatedTools()` give tool calling and
+  conversations to providers that only have structured output, such as
+  Apple Foundation Models and Gemini Nano. Each step is one structured
+  generation (call one tool, or answer); single-turn models get the
+  conversation as one transcript prompt.
+- `ToolDefinition.input` carries a typed tool's `ObjectSchema`.
 - A `null` on an optional field that is not nullable now reads as absent, in
   structured output and in tool arguments, because models often write
   `null` for a field they leave out. New `ObjectSchema.dropAbsentNulls`.

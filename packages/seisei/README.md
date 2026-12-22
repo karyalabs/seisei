@@ -136,6 +136,25 @@ model as error results, so it can recover. `run.log` is the whole run as a
 log or event that is malformed throws kiso's `DecodeException` with a JSON
 Pointer to the bad value.
 
+### Tools on on-device models
+
+Apple Foundation Models and Gemini Nano have structured output but no tool
+calling. Wrap them with `withEmulatedTools()` and runs work the same:
+
+```dart
+final client = SeiseiClient(provider: onDevice.withEmulatedTools());
+final run = client.run(request, tools: [weather]);
+```
+
+Each step is one structured generation: the model either calls one tool
+with its arguments or answers. For a single-turn model the conversation so
+far, tool results included, is written into one prompt. Providers that
+already call tools get the request unchanged. A typed `Tool` sends its
+input schema; a `Tool.json` tool's JSON Schema is converted when it uses
+plain objects, strings, numbers, booleans, lists and string enums, and the
+model writes the arguments as JSON text otherwise. A tool may not be named
+`answer`. See `docs/specs/emulated-tools.md`.
+
 ## Routing
 
 `SeiseiRouter` is a `SeiseiProvider`, so it can be passed to `SeiseiClient`.
