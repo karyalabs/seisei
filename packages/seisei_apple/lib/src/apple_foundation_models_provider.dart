@@ -16,6 +16,10 @@ import 'package:seisei_apple/src/foundation_models_schema.dart';
 /// router skips it and a direct call fails with
 /// [SeiseiErrorCode.unsupportedCapability]. For a multi-turn conversation,
 /// [openSession] keeps the native transcript between requests.
+///
+/// Foundation Models takes a temperature from 0 to 1, so a higher one is
+/// sent as 1. It ends a reply that reaches the output limit without saying
+/// so, so a request that sets one gets no finish reason.
 final class AppleFoundationModelsProvider implements SeiseiProvider {
   /// Creates an Apple provider.
   const AppleFoundationModelsProvider({
@@ -31,7 +35,15 @@ final class AppleFoundationModelsProvider implements SeiseiProvider {
 
   @override
   Future<ProviderAvailability> availability() async {
-    final afm = await backend.availability();
+    final AppleFoundationModelsAvailability afm;
+    try {
+      afm = await backend.availability();
+    } on Object catch (error) {
+      // Off Apple platforms there is no plugin or CLI to ask.
+      return ProviderAvailability.unavailable(
+        'Apple Foundation Models is unavailable. $error',
+      );
+    }
     if (!afm.systemAvailable) {
       return ProviderAvailability.unavailable(_unavailableReason(afm));
     }
@@ -48,11 +60,11 @@ final class AppleFoundationModelsProvider implements SeiseiProvider {
   @override
   Future<GenerationResponse<T>> generate<T>(
     GenerationRequest<T> request,
-  ) => _generate(request, sessionId: null);
+  ) => _generate(request);
 
   @override
   Stream<GenerationChunk<T>> stream<T>(GenerationRequest<T> request) =>
-      _streamChunks(request, sessionId: null);
+      _streamChunks(request);
 
   /// Opens a session that keeps the conversation between requests.
   ///
@@ -66,16 +78,26 @@ final class AppleFoundationModelsProvider implements SeiseiProvider {
   /// The `fm` CLI backend has no sessions; requests through a session on it
   /// fail with [SeiseiErrorCode.unsupportedCapability].
   AppleFoundationModelsSession openSession() {
-    return AppleFoundationModelsSession._(this, 'seisei-${_nextSessionId++}');
+    return AppleFoundationModelsSession._(
+      this,
+      'seisei-$_run-${_nextSessionId++}',
+    );
   }
 
   static int _nextSessionId = 0;
 
+  /// Tells this run's sessions from those of the run before a hot restart,
+  /// which the native side still holds.
+  static final String _run = DateTime.now().microsecondsSinceEpoch
+      .toRadixString(36);
+
   Future<GenerationResponse<T>> _generate<T>(
     GenerationRequest<T> request, {
-    required String? sessionId,
+    AppleFoundationModelsSession? session,
   }) async {
     await checkCanServe(request);
+    // It may have been closed during the check.
+    session?._checkOpen();
     final abort = GenerationAbort(
       timeout: request.timeout,
       cancellation: request.cancellation,
@@ -88,7 +110,7 @@ final class AppleFoundationModelsProvider implements SeiseiProvider {
           backend.respond(
             _backendRequest(
               request,
-              sessionId: sessionId,
+              sessionId: session?.sessionId,
               abortTrigger: abort.trigger,
             ),
           ),
@@ -97,15 +119,27 @@ final class AppleFoundationModelsProvider implements SeiseiProvider {
         throw _seiseiError(error, abort);
       }
       return GenerationResponse<T>(
-        value: request.decodeValue(rawValue),
+        value: _decode(request, rawValue),
         providerId: id,
-        finishReason: FinishReason.stop,
+        finishReason: _finishReason(request),
         rawValue: rawValue,
       );
     } finally {
       abort.close();
     }
   }
+
+  /// Decodes a finished reply. The CLI, and a native reply that is not valid
+  /// JSON, arrive as text even when the request is structured.
+  T _decode<T>(GenerationRequest<T> request, Object? rawValue) =>
+      rawValue is String
+      ? request.decodeText(rawValue)
+      : request.decodeValue(rawValue);
+
+  /// Foundation Models does not report a reply cut off at the output limit,
+  /// so with a limit set the reason is unknown.
+  FinishReason? _finishReason(GenerationRequest<Object?> request) =>
+      request.options.maxOutputTokens == null ? FinishReason.stop : null;
 
   /// Maps a backend failure onto a [SeiseiException].
   ///
@@ -148,8 +182,10 @@ final class AppleFoundationModelsProvider implements SeiseiProvider {
           when has([
             'context_window_exceeded',
             'exceededContextWindowSize',
+            'contextSizeExceeded',
           ]) =>
         SeiseiErrorCode.contextLengthExceeded,
+      _ when code == 'timeout' => SeiseiErrorCode.timeout,
       _ => SeiseiErrorCode.providerUnavailable,
     };
     return SeiseiException(seiseiCode, description, source: error);
@@ -157,16 +193,18 @@ final class AppleFoundationModelsProvider implements SeiseiProvider {
 
   Stream<GenerationChunk<T>> _streamChunks<T>(
     GenerationRequest<T> request, {
-    required String? sessionId,
+    AppleFoundationModelsSession? session,
   }) async* {
     await checkCanServe(request, streaming: true);
+    // It may have been closed during the check.
+    session?._checkOpen();
     final abort = GenerationAbort(
       timeout: request.timeout,
       cancellation: request.cancellation,
     );
     try {
       abort.throwIfAborted();
-      yield* _stream(request, sessionId, abort);
+      yield* _stream(request, session?.sessionId, abort);
     } finally {
       abort.close();
     }
@@ -195,29 +233,31 @@ final class AppleFoundationModelsProvider implements SeiseiProvider {
     try {
       while (await _next(values, abort)) {
         final rawValue = values.current;
-        final done = _isDone(rawValue);
+        if (rawValue is AppleFoundationModelsDone) {
+          yield GenerationChunk<T>(
+            providerId: id,
+            value: _decode(request, rawValue.value),
+            finishReason: _finishReason(request),
+            rawValue: rawValue.value,
+            isDone: true,
+          );
+          return;
+        }
         final outputOps = _outputOps(
           rawValue,
           structured: structured,
           previous: previousStructuredSnapshot,
-          done: done,
         );
         yield GenerationChunk<T>(
           providerId: id,
-          delta: rawValue is String && !done ? rawValue : null,
-          partialValue: _partialValue(
-            request,
-            rawValue,
-            done: done,
-            structured: structured,
-          ),
+          delta: rawValue is String ? rawValue : null,
+          partialValue: rawValue is String || !structured
+              ? null
+              : request.decodePartial(rawValue),
           outputOps: outputOps,
-          value: done ? request.decodeValue(_doneValue(rawValue)) : null,
-          finishReason: done ? FinishReason.stop : null,
           rawValue: rawValue,
-          isDone: done,
         );
-        if (!done && structured && rawValue is! String) {
+        if (structured && rawValue is! String) {
           previousStructuredSnapshot = rawValue;
         }
       }
@@ -253,11 +293,9 @@ final class AppleFoundationModelsProvider implements SeiseiProvider {
     ];
     return AppleFoundationModelsRequest(
       prompt: request.prompt,
-      schema: schema == null
-          ? null
-          : const FoundationModelsSchemaEncoder().encodeObject(schema),
+      schema: schema == null ? null : _encodeSchema(schema),
       instructions: instructions.isEmpty ? null : instructions.join('\n\n'),
-      temperature: request.options.temperature,
+      temperature: request.options.temperature?.clamp(0.0, 1.0),
       maximumResponseTokens: request.options.maxOutputTokens,
       stream: stream,
       abortTrigger: abortTrigger,
@@ -265,21 +303,24 @@ final class AppleFoundationModelsProvider implements SeiseiProvider {
     );
   }
 
-  bool _isDone(Object? rawValue) {
-    return rawValue is Map && rawValue['done'] == true;
-  }
-
-  Object? _doneValue(Object? rawValue) {
-    return rawValue is Map ? rawValue['value'] : rawValue;
+  Map<String, Object?> _encodeSchema(ObjectSchema schema) {
+    try {
+      return const FoundationModelsSchemaEncoder().encodeObject(schema);
+    } on Object catch (error) {
+      throw SeiseiException(
+        SeiseiErrorCode.unsupportedCapability,
+        'Apple Foundation Models cannot take this schema: $error',
+        source: error,
+      );
+    }
   }
 
   List<ValueOp> _outputOps(
     Object? rawValue, {
     required bool structured,
     required Object? previous,
-    required bool done,
   }) {
-    if (done || !structured || rawValue is String) {
+    if (!structured || rawValue is String) {
       return const [];
     }
     final baseline = previous ?? _emptySnapshotFor(rawValue);
@@ -292,18 +333,6 @@ final class AppleFoundationModelsProvider implements SeiseiProvider {
       List<Object?> _ => const <Object?>[],
       _ => null,
     };
-  }
-
-  T? _partialValue<T>(
-    GenerationRequest<T> request,
-    Object? rawValue, {
-    required bool done,
-    required bool structured,
-  }) {
-    if (done || rawValue is String || !structured) {
-      return null;
-    }
-    return request.decodePartial(rawValue);
   }
 
   String _unavailableReason(AppleFoundationModelsAvailability availability) {
@@ -341,13 +370,13 @@ final class AppleFoundationModelsSession implements SeiseiProvider {
   @override
   Future<GenerationResponse<T>> generate<T>(GenerationRequest<T> request) {
     _checkOpen();
-    return provider._generate(request, sessionId: sessionId);
+    return provider._generate(request, session: this);
   }
 
   @override
   Stream<GenerationChunk<T>> stream<T>(GenerationRequest<T> request) {
     _checkOpen();
-    return provider._streamChunks(request, sessionId: sessionId);
+    return provider._streamChunks(request, session: this);
   }
 
   /// Frees the native session. Requests after this throw a [StateError].

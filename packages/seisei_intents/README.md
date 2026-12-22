@@ -67,14 +67,14 @@ const action = AppActionDefinition(
   },
 );
 
-final source = AppleAppIntentSourceGenerator.sourceForAction(
-  action,
-  shortcut: const AppleAppShortcutDefinition(
+final source = AppleAppIntentSourceGenerator.sourceForAction(action);
+final shortcuts = AppleAppIntentSourceGenerator.sourceForShortcuts({
+  'CreateNoteIntent': const AppleAppShortcutDefinition(
     phrases: ['Create a note in \\(.applicationName)'],
     shortTitle: 'Create Note',
     systemImageName: 'note.text',
   ),
-);
+});
 ```
 
 Write the generated Swift source into an app, extension, framework, or Swift
@@ -82,7 +82,9 @@ package target that Xcode compiles and indexes. The generator intentionally
 supports only `string`, `integer`, `number`, `boolean`, string `enum`, and
 arrays of those scalar types, plus opt-in static or host-backed string
 `AppEntity` JSON schema parameters, with unsupported shapes reported as
-`AppleAppIntentSourceException`.
+`AppleAppIntentSourceException`. So are a parameter named after a member of
+the generated intent (`executor`, `perform`, `seiseiInvocation`) and a
+`toolOnly` action, which is not for the system to run.
 
 Use static string-backed entities when the entity set is small and known at
 build time:
@@ -171,6 +173,17 @@ dart run seisei_intents:generate_apple_intents \
   --manifest seisei_intents.json \
   --out ios/Runner/GeneratedIntents
 ```
+
+This writes one file per action, and `SeiseiAppShortcuts.swift` when any
+action has a `shortcut`. Apple allows an app one `AppShortcutsProvider` with
+at most ten shortcuts, and every phrase must contain `\(.applicationName)`;
+the generator checks both. Delete a provider of your own, or leave
+`shortcut` out and list the generated intents there.
+
+Actions can share an enum or entity. It is declared once, so its definition
+must be the same everywhere; give a different one its own
+`x-seisei-app-intent-typeName`. An action's `exposure` can be
+`toolAndPlatform` (the default) or `platformOnly`.
 
 ## Flutter runtime bridge
 

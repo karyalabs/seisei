@@ -12,6 +12,10 @@ const _schema = ObjectSchema(
   },
 );
 
+Matcher _throwsCode(SeiseiErrorCode code) => throwsA(
+  isA<SeiseiException>().having((error) => error.code, 'code', code),
+);
+
 GenerationRequest<Map<String, Object?>> _structured() {
   return GenerationRequest<Map<String, Object?>>.structured(
     prompt: 'Make a task.',
@@ -119,14 +123,27 @@ void main() {
 
       await expectLater(
         provider.generate(_structured()),
-        throwsA(
-          isA<SeiseiException>().having(
-            (error) => error.source,
-            'source',
-            '{"title": 1}',
-          ),
-        ),
+        _throwsCode(SeiseiErrorCode.decodeFailed),
       );
+    });
+
+    test('should report a cut-off reply without a retry', () async {
+      final backend = _FakeBackend(
+        replies: ['{"title": "Sh'],
+        deltas: ['{"title": "Sh'],
+        finishReason: FinishReason.length,
+      );
+      final provider = GeminiNanoProvider(backend: backend);
+
+      await expectLater(
+        provider.generate(_structured()),
+        _throwsCode(SeiseiErrorCode.truncated),
+      );
+      await expectLater(
+        provider.stream(_structured()).drain<void>(),
+        _throwsCode(SeiseiErrorCode.truncated),
+      );
+      expect(backend.prompts, hasLength(2));
     });
   });
 
@@ -166,6 +183,10 @@ void main() {
       for (final (native, code) in [
         ('BUSY', SeiseiErrorCode.rateLimited),
         ('REQUEST_TOO_LARGE', SeiseiErrorCode.contextLengthExceeded),
+        ('REQUEST_TOO_SMALL', SeiseiErrorCode.invalidRequest),
+        ('REQUEST_PROCESSING_ERROR', SeiseiErrorCode.refused),
+        ('RESPONSE_PROCESSING_ERROR', SeiseiErrorCode.refused),
+        ('RESPONSE_GENERATION_ERROR', SeiseiErrorCode.refused),
         ('NOT_ENOUGH_DISK_SPACE', SeiseiErrorCode.providerUnavailable),
       ]) {
         final provider = GeminiNanoProvider(
@@ -192,12 +213,14 @@ final class _FakeBackend implements GeminiNanoBackend {
     List<String> replies = const [],
     this.deltas = const [],
     this.streamError,
+    this.finishReason = FinishReason.stop,
   }) : _replies = [...replies];
 
   final GeminiNanoStatus currentStatus;
   final List<String> _replies;
   final List<String> deltas;
   final GeminiNanoException? streamError;
+  final FinishReason finishReason;
   final prompts = <String>[];
 
   @override
@@ -212,15 +235,16 @@ final class _FakeBackend implements GeminiNanoBackend {
   Future<void> warmup(GeminiNanoConfig config) async {}
 
   @override
-  Future<String> generate(GeminiNanoRequest request) async {
+  Future<GeminiNanoReply> generate(GeminiNanoRequest request) async {
     prompts.add(request.prompt);
-    return _replies.removeAt(0);
+    return GeminiNanoReply(_replies.removeAt(0), finishReason: finishReason);
   }
 
   @override
-  Stream<String> stream(GeminiNanoRequest request) async* {
+  Stream<GeminiNanoReply> stream(GeminiNanoRequest request) async* {
     prompts.add(request.prompt);
     if (streamError case final error?) throw error;
-    yield* Stream.fromIterable(deltas);
+    yield* Stream.fromIterable(deltas.map(GeminiNanoReply.new));
+    yield GeminiNanoReply('', finishReason: finishReason);
   }
 }

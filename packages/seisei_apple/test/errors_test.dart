@@ -56,6 +56,20 @@ void main() {
       ),
       (
         const AppleFoundationModelsBackendException(
+          code: 'timeout',
+          message: 'The request timed out.',
+        ),
+        SeiseiErrorCode.timeout,
+      ),
+      (
+        const AppleFoundationModelsBackendException(
+          code: 'generation_failed',
+          message: 'contextSizeExceeded',
+        ),
+        SeiseiErrorCode.contextLengthExceeded,
+      ),
+      (
+        const AppleFoundationModelsBackendException(
           code: 'generation_failed',
           message: 'assetsUnavailable',
         ),
@@ -218,7 +232,7 @@ final class _ScriptedBackend implements AppleFoundationModelsBackend {
           controller.addError(error);
           unawaited(controller.close());
         } else if (!hang) {
-          controller.add({'done': true, 'value': streamValues.join()});
+          controller.add(AppleFoundationModelsDone(streamValues.join()));
           unawaited(controller.close());
         }
       },

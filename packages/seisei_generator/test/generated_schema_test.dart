@@ -69,8 +69,12 @@ final _review = ObjectSchema(
   required: {
     'reviewer': _author,
     'verdict': const StringSchema(oneOf: ['draft', 'published']),
+    'headline': const StringSchema(
+      description: 'One line, without a full stop.',
+      pattern: r'[^.]$',
+    ),
   },
-  optional: {'note': _message.nullable()},
+  optional: {'stars': const IntegerSchema(), 'note': _message.nullable()},
 );
 
 Map<String, Object?> _validDraft() => {
@@ -188,15 +192,22 @@ void main() {
       );
     });
 
-    test('should decode positional and cross-library fields', () {
+    test('should decode a whole number written as a double', () {
+      expect(_decodeDraft({..._validDraft(), 'count': 3.0}).count, 3);
+    });
+
+    test('should decode positional, private and cross-library fields', () {
       final review = Review.schema.decodeOutput({
         'reviewer': {'name': 'Ada'},
         'verdict': 'draft',
+        'headline': 'Solid',
         'note': {'kind': 'note', 'text': 'Looks good'},
       }, Review.fromJson);
 
       expect(review.reviewer.name, 'Ada');
       expect(review.verdict, Status.draft);
+      expect(review.banner, 'SOLID');
+      expect(review.stars, 3);
       expect((review.note! as NoteMessage).text, 'Looks good');
     });
   });

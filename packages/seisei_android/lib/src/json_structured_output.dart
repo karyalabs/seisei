@@ -3,10 +3,10 @@ import 'dart:convert';
 import 'package:seisei/seisei.dart';
 
 /// Prompts a model without native schema support for JSON that matches an
-/// [ObjectSchema], and checks its reply.
+/// [ObjectSchema], and finds the JSON in its reply.
 ///
 /// The model is not constrained while decoding: the schema travels in the
-/// prompt as JSON Schema, and [parse] validates the reply.
+/// prompt as JSON Schema, so the reply still has to be validated.
 final class JsonStructuredOutput {
   /// Creates a structured output helper for [schema].
   const JsonStructuredOutput(this.schema);
@@ -28,26 +28,9 @@ final class JsonStructuredOutput {
         '$previousReply\nReply again with a corrected JSON object.';
   }
 
-  /// Parses [text] as a JSON object and validates it against [schema].
-  ///
-  /// Tolerates a Markdown code fence or text around the object. Throws a
-  /// [SeiseiException] with [SeiseiErrorCode.decodeFailed] whose source is
-  /// [text] when the reply is not a JSON object or does not match.
-  Map<String, Object?> parse(String text) {
-    final Object? decoded;
-    try {
-      decoded = jsonDecode(_extractObject(text));
-    } on FormatException catch (error) {
-      throw SeiseiException(
-        SeiseiErrorCode.decodeFailed,
-        'The reply is not JSON: ${error.message}',
-        source: text,
-      );
-    }
-    return schema.checkOutput(decoded, source: text);
-  }
-
-  String _extractObject(String text) {
+  /// The JSON object in [text], without a Markdown code fence or prose
+  /// around it, or [text] when it holds none.
+  String extractObject(String text) {
     final start = text.indexOf('{');
     final end = text.lastIndexOf('}');
     if (start < 0 || end < start) return text.trim();

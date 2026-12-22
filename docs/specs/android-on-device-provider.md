@@ -129,13 +129,16 @@ these become its values.
   cloud provider. `onDeviceOnly` requests stop after the first; the router
   already enforces that through capabilities and privacy checks.
 - Runtime failures that only show up mid-request keep the native error in
-  `source`. The router falls back on all of them except `CANCELLED`:
+  `source`. The router falls back on all of them except `CANCELLED` and the
+  policy refusals:
 
   | Native code | `SeiseiErrorCode` |
   | --- | --- |
   | `BUSY` | `rateLimited` |
   | `PER_APP_BATTERY_USE_QUOTA_EXCEEDED` | `rateLimited` with `isQuota` |
   | `REQUEST_TOO_LARGE` | `contextLengthExceeded` |
+  | `REQUEST_TOO_SMALL` | `invalidRequest` |
+  | `REQUEST_PROCESSING_ERROR`, `RESPONSE_PROCESSING_ERROR`, `RESPONSE_GENERATION_ERROR` (policy checks) | `refused` |
   | `CANCELLED` | `cancelled` |
   | anything else, such as `BACKGROUND_USE_BLOCKED` | `providerUnavailable` |
 
@@ -154,8 +157,8 @@ Proposed approach for the first version:
 2. Parse the model's text as JSON, then validate it with
    the `ObjectSchema` before calling `request.decode`.
 3. On a parse or validation failure, retry once with the validation errors
-   appended. A second failure throws `SeiseiException(decodeFailed)` with the raw
-   text.
+   appended. A second failure throws `SeiseiException(decodeFailed)`. A reply
+   whose finish reason is `MAX_TOKENS` throws `truncated` without a retry.
 4. While streaming, emit text deltas and, when a prefix parses as a JSON
    object that decodes, a `partialValue`. Reuse the snapshot diffing that
    `seisei_apple` already uses for `outputOps`.
@@ -228,14 +231,16 @@ abstract interface class GeminiNanoBackend {
   Future<GeminiNanoStatus> status(GeminiNanoConfig config);
   Stream<GeminiNanoDownloadEvent> download(GeminiNanoConfig config);
   Future<void> warmup(GeminiNanoConfig config);
-  Future<String> generate(GeminiNanoRequest request);
-  Stream<String> stream(GeminiNanoRequest request);
+  Future<GeminiNanoReply> generate(GeminiNanoRequest request);
+  Stream<GeminiNanoReply> stream(GeminiNanoRequest request);
   Future<int> countTokens(GeminiNanoRequest request);
 }
 ```
 
 The temperature, seed and output limit of a request come from
-`GenerationRequest.options`.
+`GenerationRequest.options`. ML Kit takes a temperature from 0 to 1, so a
+higher one is sent as 1. A `GeminiNanoReply` has the text and the finish
+reason; in a stream, each one has the text it adds.
 
 ## Native Bridge
 
@@ -248,6 +253,10 @@ The temperature, seed and output limit of a request come from
   and closes it when the engine detaches.
 - Coroutines run on a plugin scope; a cancelled Dart stream subscription
   cancels the collecting coroutine so inference stops.
+- The plugin keeps one table of request ids and one listener per event channel
+  for the whole engine, so all Dart backends on the same channels share their
+  ids, streams and download. A new listener, as after a hot restart, stops
+  the streams of the one before.
 - Errors cross the channel as `PlatformException(code, message, details)`
   where `code` is the ML Kit error name (`BUSY`,
   `BACKGROUND_USE_BLOCKED`, `PER_APP_BATTERY_USE_QUOTA_EXCEEDED`,

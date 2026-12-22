@@ -25,14 +25,14 @@ public enum SeiseiAppIntentValue: Sendable, Equatable {
             self = .null
         case let value as String:
             self = .string(value)
-        case let value as Bool:
-            self = .boolean(value)
-        case let value as Int:
-            self = .integer(value)
-        case let value as Double:
-            self = .number(value)
-        case let value as Float:
-            self = .number(Double(value))
+        // Every number and boolean casts to NSNumber, and the numbers 0 and 1
+        // cast to Bool, so ask the value which kind it is.
+        case let value as NSNumber where CFGetTypeID(value) == CFBooleanGetTypeID():
+            self = .boolean(value.boolValue)
+        case let value as NSNumber:
+            self = CFNumberIsFloatType(value as CFNumber)
+                ? .number(value.doubleValue)
+                : .integer(value.intValue)
         case let value as [Any?]:
             self = try .array(value.map { try SeiseiAppIntentValue(jsonValue: $0) })
         case let value as [String: Any?]:
@@ -629,6 +629,10 @@ public struct SeiseiGeneratedAppIntentDefinition: Sendable, Equatable {
 }
 
 public enum SeiseiAppIntentSourceGenerator {
+    /// The source of one intent, with an `AppShortcutsProvider` when
+    /// [definition] has a shortcut. An app can have a single provider, so set
+    /// the shortcut on one definition at most; `seisei_intents` generates one
+    /// provider for several actions.
     public static func source(
         for definition: SeiseiGeneratedAppIntentDefinition,
         accessLevel: String = "public"
@@ -704,7 +708,7 @@ public enum SeiseiAppIntentSourceGenerator {
             lines.append("    \(accessLevel) static var appShortcuts: [AppShortcut] {")
             lines.append("        AppShortcut(")
             lines.append("            intent: \(definition.typeName)(),")
-            lines.append("            phrases: [\(shortcut.phrases.map(\.swiftStringLiteral).joined(separator: ", "))],")
+            lines.append("            phrases: [\(shortcut.phrases.map(\.swiftPhraseLiteral).joined(separator: ", "))],")
             lines.append("            shortTitle: \(shortcut.shortTitle.swiftStringLiteral),")
             lines.append("            systemImageName: \(shortcut.systemImageName.swiftStringLiteral)")
             lines.append("        )")
@@ -915,6 +919,14 @@ private extension SeiseiGeneratedAppIntentParameter {
 }
 
 private extension String {
+    /// The phrase as source, with the app name token left as interpolation.
+    var swiftPhraseLiteral: String {
+        swiftStringLiteral.replacingOccurrences(
+            of: "\\\\(.applicationName)",
+            with: "\\(.applicationName)"
+        )
+    }
+
     var swiftStringLiteral: String {
         var escaped = "\""
         for scalar in unicodeScalars {

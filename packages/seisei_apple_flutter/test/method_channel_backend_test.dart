@@ -7,6 +7,9 @@ import 'package:seisei_apple/seisei_apple.dart';
 import 'package:seisei_apple_flutter/seisei_apple_flutter.dart';
 import 'package:test/test.dart';
 
+Matcher _done(Object? value) =>
+    isA<AppleFoundationModelsDone>().having((e) => e.value, 'value', value);
+
 void main() {
   test('method channel backend maps native availability', () async {
     const channel = MethodChannel('test.seisei/availability');
@@ -26,6 +29,18 @@ void main() {
 
     expect(availability.systemAvailable, isTrue);
     expect(availability.reason, isNull);
+  });
+
+  test('method channel backend is unavailable without the plugin', () async {
+    flutter_test.TestWidgetsFlutterBinding.ensureInitialized();
+    final backend = MethodChannelAppleFoundationModelsBackend(
+      channel: const MethodChannel('test.seisei/missing'),
+    );
+
+    final availability = await backend.availability();
+
+    expect(availability.systemAvailable, isFalse);
+    expect(availability.reason, contains('no native Apple bridge'));
   });
 
   test(
@@ -97,8 +112,17 @@ void main() {
   );
 
   group('method channel backend streams', () {
-    const channel = MethodChannel('test.seisei/stream-method');
-    const streamChannel = EventChannel('test.seisei/stream-events');
+    // Backends on the same channels share request ids, so each test gets its
+    // own pair.
+    var tests = 0;
+    late MethodChannel channel;
+    late EventChannel streamChannel;
+    setUp(() {
+      tests++;
+      channel = MethodChannel('test.seisei/stream-method-$tests');
+      streamChannel = EventChannel('test.seisei/stream-events-$tests');
+    });
+
     late List<MethodCall> calls;
     late flutter_test.MockStreamHandlerEventSink events;
     var listens = 0;
@@ -171,7 +195,7 @@ void main() {
       expect(chunks, [
         'he',
         'llo',
-        {'done': true, 'value': 'hello'},
+        _done('hello'),
       ]);
       expect(cancels, 1, reason: 'the shared channel closes when idle');
     });
@@ -195,12 +219,30 @@ void main() {
 
       expect(await first, [
         'a',
-        {'done': true, 'value': 'a'},
+        _done('a'),
       ]);
       expect(await second, [
         'b',
-        {'done': true, 'value': 'b'},
+        _done('b'),
       ]);
+    });
+
+    test('should not mix up two backends on the same channels', () async {
+      final started = <int>[];
+      install((requestId, _) => started.add(requestId));
+
+      final first = backend().stream(request).toList();
+      final second = backend().stream(request).toList();
+      await pumpEventQueue();
+      expect(started, [0, 1]);
+      expect(listens, 1);
+
+      events
+        ..success({'requestId': 1, 'type': 'done', 'value': 'b'})
+        ..success({'requestId': 0, 'type': 'done', 'value': 'a'});
+
+      expect(await first, [_done('a')]);
+      expect(await second, [_done('b')]);
     });
 
     test('should cancel one stream and leave the other running', () async {
@@ -222,7 +264,7 @@ void main() {
 
       events.success({'requestId': 1, 'type': 'done', 'value': 'b'});
       expect(await second, [
-        {'done': true, 'value': 'b'},
+        _done('b'),
       ]);
     });
 

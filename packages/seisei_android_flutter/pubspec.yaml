@@ -17,7 +17,13 @@ resolution: workspace
 dependencies:
   flutter:
     sdk: flutter
+  seisei: ^0.3.0-dev.0
   seisei_android: ^0.3.0-dev.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  test: ^1.26.0
 
 flutter:
   plugin:

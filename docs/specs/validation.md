@@ -96,8 +96,10 @@ PCC/cloud language-model entry points, compile-checks a positive
 `LanguageModelSession(model: SystemLanguageModel.default)` probe, and
 compile-checks expected-negative probes for
 `PrivateCloudComputeLanguageModel()` and `LanguageModelSession(model: .pcc)`.
-It is the local evidence gate for keeping native PCC support disabled until a
-public compileable API appears.
+It was the local evidence gate for keeping native PCC support out until a
+public compileable API appeared. The iOS 27 and macOS 27 SDKs have one,
+`PrivateCloudComputeLanguageModel`, so the audit is expected to report it with
+Xcode 27. The bridge does not use it yet.
 
 The local iOS App Intents extension smoke is:
 

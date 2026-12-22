@@ -11,14 +11,16 @@ import 'package:seisei_android/src/json_structured_output.dart';
 /// Inference never leaves the device, so every [PrivacyPolicy] is accepted.
 /// The provider serves single-turn requests: instructions and system
 /// messages go ahead of the prompt, and `temperature`, `seed` and the
-/// output limit go to the model. Conversations, stop sequences and tools
+/// output limit go to the model. Gemini Nano takes a temperature from 0 to
+/// 1, so a higher one is sent as 1. Conversations, stop sequences and tools
 /// need capabilities it does not report, so a router skips it and a direct
 /// call fails with [SeiseiErrorCode.unsupportedCapability].
 ///
 /// Gemini Nano has no runtime JSON schema input. For a request with a
 /// [GenerationRequest.schema], the provider puts the schema in the prompt,
 /// validates the reply against it and retries once with the validation
-/// errors. A second bad reply fails with [SeiseiErrorCode.decodeFailed]. The
+/// errors. A second bad reply fails with [SeiseiErrorCode.decodeFailed], and
+/// one cut off at the output limit with [SeiseiErrorCode.truncated]. The
 /// model is not constrained while decoding, so this is best effort, always
 /// validated.
 final class GeminiNanoProvider implements SeiseiProvider {
@@ -115,27 +117,22 @@ final class GeminiNanoProvider implements SeiseiProvider {
     try {
       abort.throwIfAborted();
       final schema = request.schema;
-      final Object? rawValue;
-      if (schema == null) {
-        rawValue = await _generate(request, null, abort);
-      } else {
-        final output = JsonStructuredOutput(schema);
-        final text = await _generate(request, output.preamble(), abort);
-        Map<String, Object?> parsed;
-        try {
-          parsed = output.parse(text);
-        } on SeiseiException catch (error) {
-          final retry = output.retryPreamble(text, error.message);
-          parsed = output.parse(await _generate(request, retry, abort));
+      final output = schema == null ? null : JsonStructuredOutput(schema);
+      final reply = await _generate(request, output?.preamble(), abort);
+      try {
+        return _response(request, output, reply);
+      } on SeiseiException catch (error) {
+        // Trying again does not help a reply that hit the output limit.
+        if (output == null || error.code != SeiseiErrorCode.decodeFailed) {
+          rethrow;
         }
-        rawValue = parsed;
+        final retry = output.retryPreamble(reply.text, error.message);
+        return _response(
+          request,
+          output,
+          await _generate(request, retry, abort),
+        );
       }
-      return GenerationResponse<T>(
-        value: request.decodeValue(rawValue),
-        providerId: id,
-        finishReason: FinishReason.stop,
-        rawValue: rawValue,
-      );
     } finally {
       abort.close();
     }
@@ -155,32 +152,44 @@ final class GeminiNanoProvider implements SeiseiProvider {
     final schema = request.schema;
     final output = schema == null ? null : JsonStructuredOutput(schema);
     final reply = ReplyStream(request, providerId: id);
-    StreamIterator<String>? deltas;
+    FinishReason? finishReason;
+    StreamIterator<GeminiNanoReply>? pieces;
     try {
       abort.throwIfAborted();
-      deltas = StreamIterator(
+      pieces = StreamIterator(
         backend.stream(_request(request, output?.preamble(), abort)),
       );
-      while (await _guard(deltas.moveNext(), abort)) {
-        yield reply.add(deltas.current);
+      while (await _guard(pieces.moveNext(), abort)) {
+        final piece = pieces.current;
+        finishReason = piece.finishReason ?? finishReason;
+        if (piece.text.isNotEmpty) yield reply.add(piece.text);
       }
-      final text = reply.text ?? '';
-      final rawValue = output == null ? text : output.parse(text);
-      yield GenerationChunk<T>(
-        providerId: id,
-        value: request.decodeValue(rawValue),
-        finishReason: FinishReason.stop,
-        rawValue: rawValue,
-        isDone: true,
+      yield GenerationChunk.done(
+        _response(
+          request,
+          output,
+          GeminiNanoReply(reply.text ?? '', finishReason: finishReason),
+        ),
       );
     } finally {
       // Cancelling the subscription stops native inference.
-      await deltas?.cancel();
+      await pieces?.cancel();
       abort.close();
     }
   }
 
-  Future<String> _generate<T>(
+  GenerationResponse<T> _response<T>(
+    GenerationRequest<T> request,
+    JsonStructuredOutput? output,
+    GeminiNanoReply reply,
+  ) => request.buildResponse(
+    providerId: id,
+    text: output?.extractObject(reply.text) ?? reply.text,
+    finishReason: reply.finishReason,
+    rawValue: reply.text,
+  );
+
+  Future<GeminiNanoReply> _generate<T>(
     GenerationRequest<T> request,
     String? preamble,
     GenerationAbort abort,
@@ -206,7 +215,7 @@ final class GeminiNanoProvider implements SeiseiProvider {
     return GeminiNanoRequest(
       prompt: parts.join('\n\n'),
       config: config,
-      temperature: request.options.temperature,
+      temperature: request.options.temperature?.clamp(0.0, 1.0),
       seed: request.options.seed,
       maxOutputTokens: request.options.maxOutputTokens,
       abortTrigger: abort.trigger,
@@ -238,6 +247,11 @@ final class GeminiNanoProvider implements SeiseiProvider {
           switch (code) {
             'CANCELLED' => SeiseiErrorCode.cancelled,
             'REQUEST_TOO_LARGE' => SeiseiErrorCode.contextLengthExceeded,
+            'REQUEST_TOO_SMALL' => SeiseiErrorCode.invalidRequest,
+            // The request, the reply or both failed a policy check.
+            'REQUEST_PROCESSING_ERROR' ||
+            'RESPONSE_PROCESSING_ERROR' ||
+            'RESPONSE_GENERATION_ERROR' => SeiseiErrorCode.refused,
             _ => SeiseiErrorCode.providerUnavailable,
           },
           description,

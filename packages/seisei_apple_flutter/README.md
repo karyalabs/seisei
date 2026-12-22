@@ -70,8 +70,9 @@ The native bridge is intentionally narrow. It checks system-model
 availability and sends system-model prompts through
 `FoundationModels.LanguageModelSession`, with the request's instructions,
 temperature, output limit and schema. Streams share one Flutter event channel
-and are told apart by request id, so several widgets can stream at once and
-cancelling one leaves the others running. Native failures reach Dart as
+and are told apart by request id, so several widgets can stream at once,
+through one backend or several, and cancelling one leaves the others
+running. Native failures reach Dart as
 `AppleFoundationModelsBackendException`, which the provider maps onto
 `SeiseiException` codes; an unknown stream event type fails the stream with
 a kiso `DecodeException` (a wire format mismatch).

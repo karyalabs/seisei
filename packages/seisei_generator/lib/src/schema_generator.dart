@@ -56,7 +56,7 @@ final class SchemaGenerator extends Generator {
     }
 
     final context = _Context(library.element);
-    final buffer = StringBuffer();
+    final buffer = StringBuffer('// ignore_for_file: type=lint\n\n');
     for (final union in unions) {
       _writeUnion(buffer, union, context);
     }
@@ -247,7 +247,7 @@ _Field _resolveField(
   _Context context,
 ) {
   final parameterName = parameter.name!;
-  final field = _findField(owner, parameterName);
+  final field = _findField(owner, parameter);
   final annotation =
       _readAnnotation(_schemaFieldChecker, parameter) ??
       (field == null ? null : _readAnnotation(_schemaFieldChecker, field));
@@ -259,7 +259,7 @@ _Field _resolveField(
   final type = parameter.type;
   final isNullable = type.nullabilitySuffix == NullabilitySuffix.question;
   final defaultValue = parameter.hasDefaultValue
-      ? parameter.defaultValueCode
+      ? _defaultValue(owner, parameter)
       : null;
   final isRequired = !isNullable && defaultValue == null;
 
@@ -369,7 +369,8 @@ _Shape _shapeOf(
     return _Shape(
       kind: _ShapeKind.integer,
       constructor: 'IntegerSchema',
-      decode: (value) => '$value as int',
+      // JSON can hold a whole number as a double, such as 3.0.
+      decode: (value) => '($value as num).toInt()',
     );
   }
   if (type.isDartCoreDouble) {
@@ -411,10 +412,11 @@ _Shape _shapeOf(
 
   if (element is ClassElement &&
       _readAnnotation(_generateSchemaChecker, element) != null) {
-    if (element == owner) {
+    if (_reaches(element, owner)) {
+      final through = element == owner ? '' : ' through ${_name(element)}';
       throw InvalidGenerationSourceError(
         'Recursive schemas are not supported: ${_name(owner)} refers to '
-        'itself.',
+        'itself$through.',
         element: parameter,
       );
     }
@@ -449,6 +451,42 @@ _Shape _shapeOf(
     'class annotated with @GenerateSchema, or a List of one of those.',
     element: parameter,
   );
+}
+
+/// Whether the schema of [from] contains the schema of [target].
+bool _reaches(
+  ClassElement from,
+  ClassElement target, [
+  Set<ClassElement>? visited,
+]) {
+  if (from == target) return true;
+  final seen = visited ?? {};
+  if (!seen.add(from)) return false;
+  return _schemaClassesOf(
+    from,
+  ).any((element) => _reaches(element, target, seen));
+}
+
+/// The classes whose schemas the schema of [element] refers to: a union's
+/// variants, or the annotated classes in an object's fields.
+Iterable<ClassElement> _schemaClassesOf(ClassElement element) sync* {
+  if (element.isSealed) {
+    yield* _variantsOf(element);
+    return;
+  }
+  for (final parameter
+      in element.unnamedConstructor?.formalParameters ??
+          const <FormalParameterElement>[]) {
+    var type = parameter.type;
+    if (type.isDartCoreList) {
+      type = (type as InterfaceType).typeArguments.single;
+    }
+    if (type is! InterfaceType) continue;
+    if (type.element case final ClassElement nested
+        when _readAnnotation(_generateSchemaChecker, nested) != null) {
+      yield nested;
+    }
+  }
 }
 
 void _checkExposed(ClassElement element, FormalParameterElement parameter) {
@@ -551,7 +589,21 @@ String? _numLiteral(ConstantReader? reader) {
   return '${reader.doubleValue}';
 }
 
-FieldElement? _findField(ClassElement owner, String name) {
+/// The default of [parameter] as source. The decoder sits outside the class,
+/// so a static member needs the class name.
+String? _defaultValue(ClassElement owner, FormalParameterElement parameter) {
+  final code = parameter.defaultValueCode;
+  final isStatic = code != null && (owner.getField(code)?.isStatic ?? false);
+  return isStatic ? '${_name(owner)}.$code' : code;
+}
+
+/// The field [parameter] sets, for its annotation and doc comment.
+FieldElement? _findField(ClassElement owner, FormalParameterElement parameter) {
+  // `this._title` is a parameter called `title`.
+  if (parameter is FieldFormalParameterElement) {
+    if (parameter.field case final field?) return field;
+  }
+  final name = parameter.name!;
   if (owner.getField(name) case final field?) {
     return field;
   }

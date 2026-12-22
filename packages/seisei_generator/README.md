@@ -178,4 +178,5 @@ prefix.
 
 Generic classes, recursive schemas, `Map` fields, nullable list elements, and
 sealed classes as a top-level schema (`ObjectSchema` is always an object
-root). The generator reports each with a build error that names the field.
+root). A schema is recursive when a class contains itself, directly, through
+another class, or as a variant that holds its own union. The generator reports each with a build error that names the field.

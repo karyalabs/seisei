@@ -83,18 +83,20 @@ into `GenerationChunk.partialValue` while raw snapshots remain available in
 
 ### Private Cloud Compute
 
-Only the on-device system model is supported. Private Cloud Compute is left
-out of the Dart API until the native bridge can reach it: the public
-FoundationModels SDK has no PCC model type to compile against, and the `fm`
-CLI reaches PCC only from an interactive terminal.
+Only the on-device system model is supported. Since iOS 27 and macOS 27,
+FoundationModels also has a public
+[`PrivateCloudComputeLanguageModel`](https://developer.apple.com/documentation/foundationmodels/privatecloudcomputelanguagemodel).
+Apps need Apple's managed `com.apple.developer.private-cloud-compute`
+entitlement to use it, and the native bridge does not reach it yet. It would
+be a provider of its own, because requests leave the device.
 
-The repository keeps machine probes for when that changes.
+The repository keeps machine probes for `fm` and the SDK.
 `tool/local_pcc_interactive_smoke.zsh` checks direct `fm --model pcc` access
 from a real terminal PTY, `tool/local_afm_pcc_context_matrix.zsh` checks
 direct system and PCC access alongside the Seisei system-model smoke,
 `dart tool/validate.dart --local-pcc` runs the `fm` PCC probes from a Dart
 subprocess, and `tool/foundation_models_pcc_sdk_audit.zsh` checks whether the
-local SDK has gained a public PCC model API.
+local SDK has the public PCC model API.
 
 For a minimal Flutter host and calling the native bridge directly, see
 `seisei_apple_flutter`.
@@ -135,9 +137,17 @@ capabilities, so a `SeiseiRouter` moves those requests to another provider.
 
 Guardrail violations and refusals are `refused`, rate and concurrency limits
 are `rateLimited`, a request over the context window is
-`contextLengthExceeded`, and native decoding failures are `decodeFailed`.
-Anything else, such as Apple Intelligence being off, is
-`providerUnavailable`, so a router can fall back.
+`contextLengthExceeded`, a native timeout is `timeout`, and native decoding
+failures are `decodeFailed`. A schema the model cannot generate, such as one
+with `Schema.json`, is `unsupportedCapability`. Anything else, such as Apple
+Intelligence being off, is `providerUnavailable`, so a router can fall back.
+
+`availability()` never throws: on a platform without the plugin or the `fm`
+CLI, the provider is unavailable, so it is safe in a router everywhere.
+
+Foundation Models cuts a reply off at `maxOutputTokens` without saying so, so
+a request that sets it gets a `null` finish reason. It takes a temperature
+from 0 to 1; a higher one is sent as 1.
 
 ### Multi-turn sessions
 
@@ -186,9 +196,8 @@ final run = SeiseiClient(provider: provider).run(request, tools: [weather]);
 Each step is one guided generation whose schema is a tagged union: call one
 tool with its arguments, or answer. The conversation so far, tool results
 included, is written into the prompt, so wrap the plain provider rather
-than an `openSession()` one. Every nested object in a tool's input schema
-needs a `name`, as for any Foundation Models schema; the tool's top-level
-input and the answer are named for you.
+than an `openSession()` one. Foundation Models wants a name for every object
+in a schema; one without a `name` is named after its path.
 
 ### Structured streaming
 

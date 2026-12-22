@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Calls the system makes while the headless engine starts are kept (up to 16)
+  instead of dropped.
 - **Breaking:** `SeiseiFlutterIntentsRuntime` is now
   `MethodChannelAppActionBridge`, named like the other method channel
   classes. The channel name and the native

@@ -189,6 +189,10 @@ initializer for host tests and a `seiseiInvocation()` helper so apps can verify
 payload construction without directly calling `perform()` outside Apple's App
 Intents runtime.
 
+An app can have one `AppShortcutsProvider`, so set `shortcut` on one definition
+at most. For several, use the Dart generator in `seisei_intents`, which writes
+one provider for all of them.
+
 Host-backed generated entities use `SeiseiAppEntityQueryExecutor` for
 `entities(for:)`, `suggestedEntities()`, and `entities(matching:)`. Register it
 from app startup alongside the action executor:

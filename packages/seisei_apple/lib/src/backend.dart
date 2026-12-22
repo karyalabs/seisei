@@ -9,13 +9,25 @@ abstract interface class AppleFoundationModelsBackend {
   /// Generates a response with the on-device model.
   Future<Object?> respond(AppleFoundationModelsRequest request);
 
-  /// Streams response chunks from the on-device model.
+  /// Streams response chunks from the on-device model: text deltas, or
+  /// snapshots of a structured reply. The last event is an
+  /// [AppleFoundationModelsDone] with the whole reply.
   Stream<Object?> stream(AppleFoundationModelsRequest request);
 
   /// Drops the native session named [sessionId], kept for requests that set
   /// [AppleFoundationModelsRequest.sessionId]. Backends without sessions do
   /// nothing.
   Future<void> closeSession(String sessionId);
+}
+
+/// The event that ends an [AppleFoundationModelsBackend.stream], with the
+/// whole reply.
+final class AppleFoundationModelsDone {
+  /// Creates the final event for the finished reply [value].
+  const AppleFoundationModelsDone(this.value);
+
+  /// The whole reply: its text, or JSON for a structured request.
+  final Object? value;
 }
 
 /// Backend request.

@@ -49,34 +49,12 @@ public struct SeiseiAppleRequest: Equatable {
 
   /// Reads a request from method channel arguments.
   ///
-  /// The schema arrives as a JSON string under `schema`. A `schemaPath` from
-  /// an older Dart side is still read from disk.
+  /// The schema arrives as a JSON string under `schema`.
   public static func parse(_ arguments: Any?) throws -> SeiseiAppleRequest {
     guard let arguments = arguments as? [String: Any],
           let prompt = arguments["prompt"] as? String else {
       throw SeiseiAppleBridgeError.invalidArguments("Expected a string prompt.")
     }
-    let mode = arguments["mode"] as? String ?? "system"
-    guard mode == "system" else {
-      throw SeiseiAppleBridgeError(
-        code: "unsupported_mode",
-        message: "The native Apple bridge only supports the system model."
-      )
-    }
-
-    var schemaJSON: Data?
-    if let schema = arguments["schema"] as? String {
-      schemaJSON = Data(schema.utf8)
-    } else if let path = arguments["schemaPath"] as? String {
-      do {
-        schemaJSON = try Data(contentsOf: URL(fileURLWithPath: path))
-      } catch {
-        throw SeiseiAppleBridgeError.invalidArguments(
-          "Could not read the schema file at \(path): \(error)"
-        )
-      }
-    }
-
     return SeiseiAppleRequest(
       requestId: (arguments["requestId"] as? NSNumber)?.intValue,
       prompt: prompt,
@@ -84,7 +62,7 @@ public struct SeiseiAppleRequest: Equatable {
       temperature: (arguments["temperature"] as? NSNumber)?.doubleValue,
       maximumResponseTokens:
         (arguments["maximumResponseTokens"] as? NSNumber)?.intValue,
-      schemaJSON: schemaJSON,
+      schemaJSON: (arguments["schema"] as? String).map { Data($0.utf8) },
       sessionId: arguments["sessionId"] as? String
     )
   }
@@ -104,20 +82,33 @@ public func seiseiAppleSessionId(_ arguments: Any?) -> String? {
 
 /// The bridge error code for a generation failure.
 ///
-/// Matches on the error's description rather than on enum cases, so the
-/// plugin builds against SDKs that add or rename generation errors.
+/// Matches on names rather than on enum cases, so the plugin builds against
+/// SDKs that add or rename generation errors. iOS 26 errors describe
+/// themselves with the case name. The errors of iOS 27 describe themselves in
+/// prose, so their case name is read from the value.
 public func seiseiAppleErrorCode(for error: Error) -> String {
   if let error = error as? SeiseiAppleBridgeError { return error.code }
   if error is CancellationError { return "cancelled" }
-  let description = String(describing: error)
+  let caseName = seiseiAppleCaseName(of: error) ?? ""
+  let text = "\(caseName) \(String(describing: error))"
   func has(_ needles: String...) -> Bool {
-    needles.contains { description.contains($0) }
+    needles.contains { text.contains($0) }
   }
   if has("guardrailViolation", "refusal") { return "refused" }
   if has("rateLimited", "concurrentRequests") { return "rate_limited" }
-  if has("exceededContextWindowSize") { return "context_window_exceeded" }
+  if has("exceededContextWindowSize", "contextSizeExceeded") {
+    return "context_window_exceeded"
+  }
   if has("decodingFailure") { return "decode_failed" }
+  if caseName == "timeout" { return "timeout" }
   return "generation_failed"
+}
+
+/// The case name of an enum error with a payload, or nil.
+private func seiseiAppleCaseName(of error: Error) -> String? {
+  let mirror = Mirror(reflecting: error)
+  guard mirror.displayStyle == .enum else { return nil }
+  return mirror.children.first?.label
 }
 
 /// The text a plain-text stream adds with each snapshot.
@@ -130,10 +121,16 @@ public struct SeiseiAppleTextDelta {
 
   /// The new text in [snapshot]. A snapshot that rewrites earlier text is
   /// sent whole.
+  ///
+  /// Compares bytes, because a snapshot can extend the last character, for
+  /// example an emoji that gains a skin tone.
   public mutating func next(_ snapshot: String) -> String {
     defer { content = snapshot }
-    if snapshot.hasPrefix(content) {
-      return String(snapshot.dropFirst(content.count))
+    if snapshot.utf8.starts(with: content.utf8) {
+      return String(
+        decoding: snapshot.utf8.dropFirst(content.utf8.count),
+        as: UTF8.self
+      )
     }
     return snapshot
   }

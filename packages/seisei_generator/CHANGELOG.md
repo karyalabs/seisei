@@ -1,5 +1,11 @@
 ## Unreleased
 
+- Schemas that contain themselves through another class or a union are build
+  errors, as the README says, instead of code that does not compile.
+- Whole numbers written as doubles (`3.0`) decode into `int` fields.
+- A default that names a private static member of the class compiles, and a
+  field set by `this._title` keeps its `@SchemaField` and doc comment.
+- Generated parts carry `// ignore_for_file: type=lint`.
 - **Breaking:** generated code targets kiso schemas: `StringSchema`,
   `IntegerSchema`, `NumberSchema`, `BooleanSchema`, `ListSchema`,
   `TaggedSchema` for sealed classes, and `.nullable()` for nullable fields,

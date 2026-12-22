@@ -18,13 +18,16 @@ This package is pure Dart. It holds `GeminiNanoProvider` and the
 - Structured output is best effort, always validated. Gemini Nano takes no
   runtime JSON schema, so the schema goes in the prompt, the reply is
   validated against the `ObjectSchema`, and one retry carries the errors. A
-  second bad reply fails with `SeiseiErrorCode.decodeFailed`.
+  second bad reply fails with `SeiseiErrorCode.decodeFailed`. A reply cut off
+  at the output limit fails with `truncated`, without a retry.
   Structured streams carry `partialValue` and `outputOps` as the reply
   arrives.
 - `BUSY` is `rateLimited`, and the battery quota is `rateLimited` with
   `isQuota`. A request that is too large is `contextLengthExceeded`.
   Background use and other native errors are `providerUnavailable`. A router
-  falls back on all of them.
+  falls back on all of them. A request or reply that fails Google's policy
+  check is `refused`, which a router does not send to another provider.
+- Gemini Nano takes a temperature from 0 to 1; a higher one is sent as 1.
 
 <!-- readme-snippet: check -->
 ```dart

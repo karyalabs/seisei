@@ -1,5 +1,15 @@
 ## Unreleased
 
+- Several backends can run at once. They share request ids and streams per
+  channel, so one no longer cancels or hangs another.
+- `availability()` reports unavailable instead of throwing
+  `MissingPluginException` on a platform without the plugin.
+- Refusals, rate limits, context limits and timeouts of iOS 27 and macOS 27
+  keep their error code. They arrived as `generation_failed`, so a router
+  could send a refused request to the cloud.
+- A text stream no longer repeats the reply when a snapshot extends its last
+  character, such as an emoji that gains a skin tone.
+- The plugin no longer reads `mode` and `schemaPath`.
 - `mode` and `schemaPath` are no longer sent to the plugin. The schema
   travels with the request.
 - An unknown native stream event type fails the stream with kiso's

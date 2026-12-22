@@ -66,7 +66,7 @@ arguments.
 
 - The schema names every nested object and uses no `Schema.json`, so
   `FoundationModelsSchemaEncoder` accepts it (tested in `seisei_apple`).
-  Nested objects inside a tool's own input still need names for Apple.
+  The Apple encoder names unnamed objects inside a tool's own input itself.
 - A tool may not be named `answer`; such a request fails with
   `unsupportedCapability`.
 - One tool call per step.

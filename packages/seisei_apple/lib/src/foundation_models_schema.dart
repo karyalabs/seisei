@@ -8,8 +8,9 @@ import 'package:seisei/seisei.dart';
 /// It covers the shapes verified against FoundationModels JSON encoding:
 /// nested named objects, string enums, `anyOf` unions (including
 /// `nullable()`), tagged unions, numeric ranges, string patterns, lists and
-/// optional fields. Objects and unions go under `$defs`; [Schema.json] is
-/// not supported. Descriptions are not sent.
+/// optional fields. Objects and unions go under `$defs`, objects without a
+/// name under their path; [Schema.json] is not supported. Descriptions are
+/// not sent.
 final class FoundationModelsSchemaEncoder {
   /// Creates a FoundationModels schema encoder.
   const FoundationModelsSchemaEncoder();
@@ -89,7 +90,7 @@ final class FoundationModelsSchemaEncoder {
   }
 
   /// Encodes one value. Objects and unions become `$defs` entries;
-  /// [unionTitle] names a union defined here.
+  /// [unionTitle] names a union or an unnamed object defined here.
   Map<String, Object?> _encode(
     Schema schema,
     String unionTitle,
@@ -97,15 +98,9 @@ final class FoundationModelsSchemaEncoder {
   ) {
     switch (schema) {
       case ObjectSchema(:final name):
-        if (name == null || name.isEmpty) {
-          throw ArgumentError.value(
-            name,
-            'schema.name',
-            'Nested object schemas must have a name.',
-          );
-        }
-        definitions.add(name, _encodeObjectSchema(schema, name, definitions));
-        return {r'$ref': '#/\$defs/$name'};
+        final title = name == null || name.isEmpty ? unionTitle : name;
+        definitions.add(title, _encodeObjectSchema(schema, title, definitions));
+        return {r'$ref': '#/\$defs/$title'};
       case ListSchema(:final items, :final minItems, :final maxItems):
         return {
           'type': 'array',

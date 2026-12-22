@@ -3,6 +3,7 @@ package dev.jha.seisei.android
 import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.common.GenAiException
+import com.google.mlkit.genai.prompt.Candidate
 import com.google.mlkit.genai.prompt.Generation
 import com.google.mlkit.genai.prompt.GenerativeModel
 import com.google.mlkit.genai.prompt.ModelPreference
@@ -17,6 +18,7 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -37,6 +39,7 @@ class SeiseiAndroidPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val models = mutableMapOf<Pair<Int, Int>, GenerativeModel>()
     private val jobs = mutableMapOf<Int, Job>()
+    private val streamJobs = mutableSetOf<Job>()
     private var streamSink: EventChannel.EventSink? = null
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -49,8 +52,11 @@ class SeiseiAndroidPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 streamSink = events
             }
 
+            // Also runs before a new onListen, after a hot restart: Dart then
+            // counts request ids from 0 again, so no old stream may go on.
             override fun onCancel(arguments: Any?) {
                 streamSink = null
+                streamJobs.toList().forEach { it.cancel() }
             }
         })
         downloadChannel = EventChannel(messenger, "dev.jha.seisei/seisei_android/download")
@@ -72,13 +78,14 @@ class SeiseiAndroidPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             "warmup" -> respond(result) { model(call).warmup(); null }
             "generate" -> {
                 val id = call.argument<Int>("requestId")!!
-                jobs[id] = respond(result) {
-                    try {
-                        model(call).generateContent(request(call)).candidates.first().text
-                    } finally {
-                        jobs.remove(id)
-                    }
-                }
+                track(id, respond(result) {
+                    val candidate =
+                        model(call).generateContent(request(call)).candidates.first()
+                    mapOf(
+                        "text" to candidate.text,
+                        "finishReason" to finishReasonName(candidate.finishReason),
+                    )
+                })
             }
             "startStream" -> {
                 startStream(call)
@@ -95,25 +102,40 @@ class SeiseiAndroidPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     private fun startStream(call: MethodCall) {
         val id = call.argument<Int>("requestId")!!
         fun send(event: Map<String, Any?>) = streamSink?.success(event + ("requestId" to id))
-        jobs[id] = scope.launch {
+        val job = scope.launch {
             try {
+                // Only the last chunk has a finish reason.
+                var finishReason: Int? = null
                 model(call).generateContentStream(request(call)).collect { chunk ->
-                    send(mapOf("type" to "chunk", "text" to chunk.candidates.first().text))
+                    val candidate = chunk.candidates.first()
+                    finishReason = candidate.finishReason ?: finishReason
+                    send(mapOf("type" to "chunk", "text" to candidate.text))
                 }
-                send(mapOf("type" to "done"))
+                send(mapOf("type" to "done", "finishReason" to finishReasonName(finishReason)))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 send(mapOf("type" to "error", "code" to errorName(e), "message" to e.message))
-            } finally {
-                jobs.remove(id)
             }
         }
+        streamJobs.add(job)
+        job.invokeOnCompletion { streamJobs.remove(job) }
+        track(id, job)
     }
 
-    /** Runs [block] on the plugin scope and reports its value or error. */
+    /** Keeps [job] under [id] while it runs, so Dart can cancel it. */
+    private fun track(id: Int, job: Job) {
+        jobs.put(id, job)?.cancel()
+        // Only this job's entry: a hot restart can reuse the id.
+        job.invokeOnCompletion { jobs.remove(id, job) }
+    }
+
+    /**
+     * Runs [block] on the plugin scope and reports its value or error. It
+     * starts at once, so a job cancelled right away still answers.
+     */
     private fun respond(result: MethodChannel.Result, block: suspend () -> Any?): Job =
-        scope.launch {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 result.success(block())
             } catch (e: CancellationException) {
@@ -147,7 +169,8 @@ class SeiseiAndroidPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         generateContentRequest(TextPart(call.argument<String>("prompt")!!)) {
             call.argument<Double>("temperature")?.let { temperature = it.toFloat() }
             call.argument<Int>("topK")?.let { topK = it }
-            call.argument<Int>("seed")?.let { seed = it }
+            // The platform takes a non-negative Int, and Dart ints can be Longs.
+            call.argument<Number>("seed")?.let { seed = (it.toLong() and 0x7fffffff).toInt() }
             call.argument<Int>("maxOutputTokens")?.let { maxOutputTokens = it }
         }
 
@@ -170,14 +193,17 @@ class SeiseiAndroidPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                                 events.success(mapOf("type" to "completed"))
                                 events.endOfStream()
                             }
-                            is DownloadStatus.DownloadFailed ->
+                            is DownloadStatus.DownloadFailed -> {
                                 events.error(errorName(status.e), status.e.message, null)
+                                events.endOfStream()
+                            }
                         }
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     events.error(errorName(e), e.message, null)
+                    events.endOfStream()
                 }
             }
         }
@@ -196,6 +222,14 @@ class SeiseiAndroidPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             else -> "unavailable"
         }
 
+        /** The Seisei finish reason name for [reason], if there is one. */
+        fun finishReasonName(reason: Int?) = when (reason) {
+            null -> null
+            Candidate.FinishReason.STOP -> "stop"
+            Candidate.FinishReason.MAX_TOKENS -> "length"
+            else -> "other"
+        }
+
         /** The ML Kit error name, which the Dart side maps to Seisei errors. */
         fun errorName(e: Exception): String {
             if (e !is GenAiException) return "UNKNOWN"
@@ -207,6 +241,10 @@ class SeiseiAndroidPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 GenAiException.ErrorCode.CANCELLED -> "CANCELLED"
                 GenAiException.ErrorCode.NOT_AVAILABLE -> "NOT_AVAILABLE"
                 GenAiException.ErrorCode.REQUEST_TOO_LARGE -> "REQUEST_TOO_LARGE"
+                GenAiException.ErrorCode.REQUEST_TOO_SMALL -> "REQUEST_TOO_SMALL"
+                GenAiException.ErrorCode.REQUEST_PROCESSING_ERROR -> "REQUEST_PROCESSING_ERROR"
+                GenAiException.ErrorCode.RESPONSE_PROCESSING_ERROR -> "RESPONSE_PROCESSING_ERROR"
+                GenAiException.ErrorCode.RESPONSE_GENERATION_ERROR -> "RESPONSE_GENERATION_ERROR"
                 GenAiException.ErrorCode.NEEDS_SYSTEM_UPDATE -> "NEEDS_SYSTEM_UPDATE"
                 GenAiException.ErrorCode.NOT_ENOUGH_DISK_SPACE -> "NOT_ENOUGH_DISK_SPACE"
                 else -> "GENAI_${e.errorCode}"

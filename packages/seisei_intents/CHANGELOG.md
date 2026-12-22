@@ -1,5 +1,17 @@
 ## Unreleased
 
+- **Breaking:** App Shortcuts compile and work. The app name in a phrase is
+  written as Swift interpolation instead of literal text, and every shortcut
+  goes into one `AppShortcutsProvider` in `SeiseiAppShortcuts.swift`, since
+  Apple allows an app one provider. `sourceForAction(shortcut:)` is replaced
+  by `sourceForShortcuts`. More than ten shortcuts, or a phrase without
+  `\(.applicationName)`, are errors.
+- **Breaking:** the manifest reads `exposure`, and a `toolOnly` action is
+  rejected instead of being offered to the system.
+- An enum that several actions use is declared once, and two types with the
+  same name are an error. Parameters and enum values that are Swift keywords
+  are written so they compile; `executor`, `perform` and `seiseiInvocation`
+  are rejected as parameter names.
 - **Breaking:** `AppActionBridge.tools()` names each tool after its action id
   with every character a model API rejects replaced by `_`, so
   `notes.create` becomes `notes_create`. Events and saved run logs carry the

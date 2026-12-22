@@ -1,5 +1,23 @@
 ## Unreleased
 
+- **Breaking:** `AppleFoundationModelsBackend.stream` ends with an
+  `AppleFoundationModelsDone` instead of a `{'done': true, 'value': ...}` map,
+  so a structured reply with its own `done` field no longer ends the stream
+  early. The last chunk's `rawValue` is the reply itself.
+- `availability()` reports unavailable instead of throwing where there is no
+  plugin or `fm` CLI, which crashed a router on other platforms.
+- The provider knows the iOS 27 error names: `contextSizeExceeded` is
+  `contextLengthExceeded` and a native timeout is `timeout`.
+- **Breaking:** a schema the model cannot generate fails with
+  `unsupportedCapability` instead of an `ArgumentError`. Nested objects no
+  longer need a `name`; one without is named after its path.
+- **Breaking:** `finishReason` is `null` when the request sets
+  `maxOutputTokens`, because Foundation Models does not report a cut-off
+  reply. A temperature above 1 is sent as 1.
+- Structured output works through `FmCliBackend`, which prints JSON as text.
+- A session opened after a hot restart no longer continues the transcript of
+  one from before it, and a request that was starting while its session closed
+  fails with `StateError` instead of opening the native session again.
 - **Breaking:** `AppleFoundationModelsMode` and `mode:` are gone; there is one
   model, the on-device one. The provider id is now `apple_foundation_models`
   instead of `apple_system`, and can be set with `id:`.
@@ -15,8 +33,7 @@
   `ObjectSchema`s: `anyOf` and `nullable()` unions, tagged unions (the tag
   comes first in `required` and `x-order`) and lists of any shape.
   Properties keep their declared order, required fields first, instead of
-  being sorted; nested objects still need a `name`, and `Schema.json` is
-  rejected.
+  being sorted, and `Schema.json` is rejected.
 - **Breaking:** invalid replies and decoder failures throw `SeiseiException`
   with `decodeFailed`, and streamed chunks carry `outputOps` instead of
   `structuredPatches`.

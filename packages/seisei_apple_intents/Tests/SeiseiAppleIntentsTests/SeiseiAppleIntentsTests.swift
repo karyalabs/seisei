@@ -28,6 +28,15 @@ struct SeiseiAppleIntentsTests {
         #expect(result.stringValue == "note-1")
     }
 
+    @Test("JSON numbers and booleans keep their kind")
+    func jsonNumbersKeepTheirKind() throws {
+        #expect(try SeiseiAppIntentValue(jsonValue: 1) == .integer(1))
+        #expect(try SeiseiAppIntentValue(jsonValue: 0) == .integer(0))
+        #expect(try SeiseiAppIntentValue(jsonValue: true) == .boolean(true))
+        #expect(try SeiseiAppIntentValue(jsonValue: 1.0) == .number(1))
+        #expect(try SeiseiAppIntentValue(jsonValue: 2.5) == .number(2.5))
+    }
+
     @Test("dependency configuration accepts a host executor")
     func dependencyConfigurationAcceptsExecutor() {
         let manager = AppDependencyManager()
@@ -384,7 +393,7 @@ struct SeiseiAppleIntentsTests {
         #expect(source.contains("self._executor = AppDependency(default: executor)"))
         #expect(source.contains("public func seiseiInvocation() -> SeiseiAppIntentInvocation"))
         #expect(source.contains("public struct CreateNoteIntentShortcuts: AppShortcutsProvider"))
-        #expect(source.contains("phrases: [\"Create a note in \\\\(.applicationName)\"]"))
+        #expect(source.contains("phrases: [\"Create a note in \\(.applicationName)\"]"))
     }
 
     @Test("source generator emits AppEnum wrappers for string enum parameters")

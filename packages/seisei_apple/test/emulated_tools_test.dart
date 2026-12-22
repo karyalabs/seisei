@@ -89,7 +89,7 @@ final class _StepBackend implements AppleFoundationModelsBackend {
   @override
   Stream<Object?> stream(AppleFoundationModelsRequest request) async* {
     requests.add(request);
-    yield {'done': true, 'value': _steps.removeAt(0)};
+    yield AppleFoundationModelsDone(_steps.removeAt(0));
   }
 
   @override

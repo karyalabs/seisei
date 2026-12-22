@@ -27,4 +27,6 @@ Future<String> reply(String prompt) async {
 ```
 
 The plugin keeps one ML Kit `GenerativeModel` per preference and release
-stage, and cancelling a stream subscription cancels its native job.
+stage, and cancelling a stream subscription cancels its native job. Several
+backends can run at once. Everyone who listens to `download()` shares one
+download; asking for another model meanwhile fails with `BUSY`.

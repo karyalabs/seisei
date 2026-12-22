@@ -7,6 +7,22 @@ import 'package:seisei/seisei.dart';
 import 'package:seisei_intents/seisei_intents.dart';
 import 'package:test/test.dart';
 
+AppActionDefinition _action(String id, Map<String, Object?> properties) =>
+    AppActionDefinition(
+      id: id,
+      title: id,
+      description: id,
+      parameters: {'type': 'object', 'properties': properties},
+    );
+
+Matcher _throwsIssues(Object issues) => throwsA(
+  isA<AppleAppIntentSourceException>().having(
+    (error) => error.issues,
+    'issues',
+    issues,
+  ),
+);
+
 void main() {
   test('maps tool definitions into generic app actions', () {
     const tool = ToolDefinition(
@@ -223,11 +239,6 @@ void main() {
     final source = AppleAppIntentSourceGenerator.sourceForAction(
       action,
       typeName: 'CreateNoteIntent',
-      shortcut: const AppleAppShortcutDefinition(
-        phrases: [r'Create a note in \(.applicationName)'],
-        shortTitle: 'Create Note',
-        systemImageName: 'note.text',
-      ),
     );
 
     expect(source, contains('public struct CreateNoteIntent: AppIntent'));
@@ -285,14 +296,6 @@ void main() {
     );
     expect(source, contains('"score": .number(score)'));
     expect(source, contains('"archived": .boolean(archived)'));
-    expect(
-      source,
-      contains('public struct CreateNoteIntentShortcuts: AppShortcutsProvider'),
-    );
-    expect(
-      source,
-      contains(r'phrases: ["Create a note in \\(.applicationName)"]'),
-    );
   });
 
   test('generates AppEnum Swift source from string enum schemas', () {
@@ -483,62 +486,129 @@ void main() {
     );
   });
 
-  test('writes Swift App Intent sources from a manifest', () async {
-    final directory = await Directory.systemTemp.createTemp(
-      'seisei_intents_manifest_test_',
-    );
-    addTearDown(() async {
-      if (directory.existsSync()) {
-        await directory.delete(recursive: true);
-      }
-    });
-
-    final manifest = AppleAppIntentManifest.fromJson(const {
-      'accessLevel': 'public',
-      'actions': [
-        {
-          'id': 'create_note',
-          'title': 'Create Note',
-          'description': 'Create a note in the host app.',
-          'typeName': 'CreateNoteIntent',
-          'parameters': {
-            'type': 'object',
-            'properties': {
-              'status': {
-                'type': 'string',
-                'title': 'Status',
-                'enum': ['draft', 'published'],
-                'x-seisei-app-intent-typeName': 'NoteStatus',
-                'x-seisei-app-intent-displayName': 'Note Status',
-              },
-            },
-            'required': ['status'],
-          },
-          'shortcut': {
-            'phrases': [r'Create a note in \(.applicationName)'],
-            'shortTitle': 'Create Note',
-            'systemImageName': 'note.text',
-          },
+  test('should name members that are Swift keywords', () {
+    final source = AppleAppIntentSourceGenerator.sourceForAction(
+      _action('move', {
+        'in': {'type': 'string'},
+        'flag': {
+          'type': 'string',
+          'enum': ['true', 'nil', 'self', 'as'],
         },
-      ],
+      }),
+    );
+
+    expect(source, contains('public var `in`: String?'));
+    expect(source, contains('self.`in` = `in`'));
+    expect(source, contains(r'"in": `in`.map { .string($0) } ?? .null'));
+    for (final name in ['true', 'nil', 'self', 'as']) {
+      expect(source, contains('case ${name}Value = "$name"'));
+    }
+  });
+
+  test('rejects actions that cannot be an App Intent', () {
+    for (final (action, issue) in [
+      (
+        _action('run', {
+          'executor': {'type': 'string'},
+        }),
+        'executor: the generated intent already has a member executor',
+      ),
+      (
+        const AppActionDefinition(
+          id: 'search',
+          title: 'Search',
+          description: 'Search.',
+          exposure: AppActionExposure.toolOnly,
+        ),
+        'exposure: a toolOnly action cannot be an App Intent',
+      ),
+    ]) {
+      expect(
+        () => AppleAppIntentSourceGenerator.sourceForAction(action),
+        _throwsIssues([issue]),
+      );
+    }
+  });
+
+  group('writeSources', () {
+    late Directory directory;
+    setUp(() async {
+      directory = await Directory.systemTemp.createTemp('seisei_intents_');
+    });
+    tearDown(() => directory.delete(recursive: true));
+
+    Map<String, Object?> action(
+      String id, {
+      List<String> priorities = const ['low', 'high'],
+      String phrase = r'Do it in \(.applicationName)',
+    }) => {
+      'id': id,
+      'title': id,
+      'description': id,
+      'exposure': 'platformOnly',
+      'parameters': {
+        'type': 'object',
+        'properties': {
+          'priority': {'type': 'string', 'enum': priorities},
+        },
+      },
+      'shortcut': {
+        'phrases': [phrase],
+        'shortTitle': id,
+        'systemImageName': 'note.text',
+      },
+    };
+
+    Future<List<File>> write(List<Map<String, Object?>> actions) =>
+        AppleAppIntentManifestGenerator.writeSources(
+          AppleAppIntentManifest.fromJson({'actions': actions}),
+          outputDirectory: directory,
+        );
+
+    test('writes one file per action and one for the shortcuts', () async {
+      final files = await write([action('create'), action('update')]);
+
+      expect(files.map((file) => file.uri.pathSegments.last), [
+        'CreateIntent.swift',
+        'UpdateIntent.swift',
+        'SeiseiAppShortcuts.swift',
+      ]);
+      final [create, update, shortcuts] = [
+        for (final file in files) file.readAsStringSync(),
+      ];
+      expect(create, contains('public struct CreateIntent: AppIntent'));
+      expect(create, contains('public enum Priority: String, AppEnum {'));
+      expect(update, contains('public var priority: Priority?'));
+      expect(update, isNot(contains('enum Priority')));
+      expect('AppShortcutsProvider'.allMatches(shortcuts), hasLength(1));
+      expect('AppShortcut('.allMatches(shortcuts), hasLength(2));
+      expect(shortcuts, contains('intent: UpdateIntent(),'));
+      expect(
+        shortcuts,
+        contains(r'phrases: ["Do it in \(.applicationName)"]'),
+      );
     });
 
-    final files = await AppleAppIntentManifestGenerator.writeSources(
-      manifest,
-      outputDirectory: directory,
-    );
-
-    expect(files, hasLength(1));
-    expect(files.single.path.endsWith('CreateNoteIntent.swift'), isTrue);
-    final source = await files.single.readAsString();
-    expect(source, contains('public enum NoteStatus: String, AppEnum {'));
-    expect(source, contains('public struct CreateNoteIntent: AppIntent'));
-    expect(source, contains('actionID: "create_note"'));
-    expect(source, contains('"status": .string(status.rawValue)'));
-    expect(
-      File('${directory.path}/CreateNoteIntent.swift').existsSync(),
-      isTrue,
-    );
+    test('rejects a set of actions Swift or Apple would reject', () async {
+      await expectLater(
+        write([
+          action('create'),
+          action('update', priorities: ['now']),
+        ]),
+        _throwsIssues([
+          startsWith('Priority: another Swift type already has this name'),
+        ]),
+      );
+      await expectLater(
+        write([action('create', phrase: 'Do it')]),
+        _throwsIssues([contains(r'must contain \(.applicationName)')]),
+      );
+      await expectLater(
+        write([for (var i = 0; i < 11; i++) action('action$i')]),
+        _throwsIssues([contains('at most 10')]),
+      );
+      expect(directory.listSync(), isEmpty);
+    });
   });
 
   test('manifest parser reports stable errors', () {
@@ -548,6 +618,7 @@ void main() {
           {
             'id': 'create_note',
             'description': 'Create a note in the host app.',
+            'exposure': 'everywhere',
             'parameters': {'type': 'array'},
             'shortcut': {
               'phrases': [r'Create a note in \(.applicationName)', 42],
@@ -562,6 +633,7 @@ void main() {
           'issues',
           containsAll([
             'actions[0].title: expected string',
+            startsWith('actions[0].exposure: expected toolOnly'),
             'actions[0].shortcut.phrases[1]: expected string',
             'actions[0].shortcut.systemImageName: expected string',
           ]),
