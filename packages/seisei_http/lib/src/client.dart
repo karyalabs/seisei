@@ -139,6 +139,7 @@ final class ModelHttpClient {
     for (var attempt = 1; ; attempt++) {
       abort.throwIfAborted();
       SeiseiException failure;
+      var mayRetry = true;
       try {
         // Read again for each attempt: a token may have been refreshed.
         final provided = await _headers(headers, abort);
@@ -153,6 +154,8 @@ final class ModelHttpClient {
         final response = await abort.guard(_client.send(request));
         final status = response.statusCode;
         if (status >= 200 && status < 300) return response;
+        // OpenAI and Anthropic say with this when a retry is no use.
+        mayRetry = response.headers['x-should-retry'] != 'false';
         final bytes = await abort.guard(response.stream.toBytes());
         failure = onFailure(
           HttpFailure(
@@ -180,7 +183,7 @@ final class ModelHttpClient {
           source: error,
         );
       }
-      final delay = retry?.delayAfterError(attempt, failure);
+      final delay = mayRetry ? retry?.delayAfterError(attempt, failure) : null;
       if (delay == null) throw failure;
       await abort.guard(retry!.wait(delay));
     }

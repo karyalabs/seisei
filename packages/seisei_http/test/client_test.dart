@@ -71,6 +71,12 @@ void main() {
     );
     expect(sent, 5);
 
+    replies = [
+      () => error(500, headers: {'x-should-retry': 'false'}),
+    ];
+    await expectLater(post(), _fails(SeiseiErrorCode.providerUnavailable));
+    expect(sent, 6);
+
     // A redirect will not go away, and neither does an odd body hide a 401.
     replies = [() => error(307)];
     await expectLater(post(), _fails(SeiseiErrorCode.invalidRequest));
@@ -78,7 +84,7 @@ void main() {
       () => http.Response.bytes([0x7B, 0xE9], 401),
     ];
     await expectLater(post(), _fails(SeiseiErrorCode.unauthorized));
-    expect(sent, 7);
+    expect(sent, 8);
   });
 
   test('should fail before sending when a header or URL is wrong', () async {
@@ -168,6 +174,17 @@ void main() {
     expect(events, [
       {'a': 1},
     ]);
+  });
+
+  test('should drop an event cut off halfway, but not a whole one', () async {
+    for (final (last, count) in [('{"a":2}', 2), ('[DONE]', 2), ('{"a":', 1)]) {
+      final bytes = utf8.encode('data: {"a":1}\n\ndata: $last');
+      expect(
+        await serverSentData(Stream.value(bytes)).toList(),
+        hasLength(count),
+        reason: last,
+      );
+    }
   });
 }
 
