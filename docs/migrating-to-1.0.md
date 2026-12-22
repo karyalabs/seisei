@@ -246,6 +246,14 @@ final answer = await run.result;
 Tool names must be 1 to 64 letters, digits, `_` or `-`. `Tool` throws an
 `ArgumentError` for any other name.
 
+`run.decide` returns whether the call was still waiting instead of throwing a
+`StateError`, since a run can be cancelled while the user decides. A request
+passed to `run` may not declare `tools` of its own; pass `Tool`s with handlers,
+to `run` or to `Conversation.sendRequest`.
+
+`run.cancel()` now ends the run at once, even while a tool handler is still
+busy. The handler itself keeps going, so stop long work yourself if it matters.
+
 `seisei_kata` needs a kata with `KataIntent.schemas`. The code that calls
 `session.tools()` stays the same, but what the model sends and gets back
 changed, which matters for scripted replies and saved run logs:
@@ -285,6 +293,8 @@ model is not ready or its service is failing.
 | Gemini Nano is busy | `providerUnavailable` | `rateLimited` |
 | Gemini Nano battery quota, OpenAI credit, ChatGPT plan share used up | `providerUnavailable` or `rateLimited` | `rateLimited` with `isQuota` |
 
+| Output limit reached before any text, or while calling tools | an empty answer, or a call with missing arguments | `truncated` |
+
 An exhaustive `switch` over `SeiseiErrorCode` needs the new cases. If you only
 want to know whether to offer "Try again", use `isRetryable`:
 
@@ -320,8 +330,14 @@ final canRetry = error.isRetryable;
 | provider id `apple_system` in logs, usage totals and routing | `apple_foundation_models`, or pass `id:` |
 
 `OpenAiCompatibleProvider` sends `max_completion_tokens` instead of
-`max_tokens` to `api.openai.com` and Azure OpenAI. Other servers still get
-`max_tokens`.
+`max_tokens` to `api.openai.com` and to Azure's `/openai/v1` endpoint. Other
+servers, Azure deployment URLs included, still get `max_tokens`. A reasoning
+model behind such a URL needs `outputLimitField: 'max_completion_tokens'`.
+
+For ChatGPT accounts, `ChatGptAuthErrorCode` has a new value, `unavailable`,
+and `models()` reports a request that keeps failing with 401 as `rejected`
+instead of `signedOut`. The plan does not accept a temperature or an output
+limit, so the provider leaves both out.
 
 ### Privacy in conversations
 
@@ -333,6 +349,11 @@ router, set it once:
 final chat = Conversation(client, privacyPolicy: PrivacyPolicy.cloudAllowed);
 ```
 
+### Retrying a chat turn
+
+`Conversation.retry()` on a finished turn keeps the old answer until the new
+one arrives, and puts it back when the run fails. `failed` stays `null` then.
+
 ### Writing a provider
 
 `GenerationAbort` is no longer in `seisei.dart`:
@@ -343,7 +364,13 @@ import 'package:seisei/seisei.dart';
 ```
 
 The same library has the request check, reply decoding and streaming parts
-that providers used to copy. HTTP providers can build on
+that providers used to copy. End with `request.buildResponse(...)`, which also
+refuses tool calls from a reply that was cut off. When a reply calls tools and
+the request has a schema, `hasValue` is `false` and any text beside the calls is
+not decoded.
+
+`ModelCapability` is an extension type now, so a `const` set of capabilities
+works. HTTP providers can build on
 [`seisei_http`](../packages/seisei_http/README.md).
 
 ### Tests

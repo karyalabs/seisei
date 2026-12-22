@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:kiso/kiso.dart';
 import 'package:seisei/src/capability.dart';
@@ -9,6 +10,7 @@ import 'package:seisei/src/output.dart';
 import 'package:seisei/src/provider.dart';
 import 'package:seisei/src/request.dart';
 import 'package:seisei/src/response.dart';
+import 'package:seisei/src/router.dart';
 import 'package:seisei/src/tool.dart';
 
 /// Gives tool calling and conversations to a provider that only has
@@ -23,7 +25,9 @@ import 'package:seisei/src/tool.dart';
 /// prompt; instructions and system messages stay as they are.
 ///
 /// When [inner] already reports [ModelCapability.toolCalling], requests go
-/// to it unchanged, so wrapping a provider is always safe.
+/// to it unchanged, so wrapping a provider is always safe. Wrap the
+/// providers of a `SeiseiRouter` rather than the router, which reports what
+/// any one of them can do; `router.withEmulatedTools()` does that.
 ///
 /// ```dart
 /// final client = SeiseiClient(
@@ -93,15 +97,15 @@ final class EmulatedTools implements SeiseiProvider {
           yield* inner.stream(request);
         } else {
           final response = await inner.generate(request);
-          yield GenerationChunk<T>(
-            providerId: response.providerId,
-            value: response.hasValue ? response.value : null,
-            toolCalls: response.toolCalls,
-            finishReason: response.finishReason,
-            usage: response.usage,
-            rawValue: response.rawValue,
-            isDone: true,
-          );
+          if (response.hasValue) {
+            if (response.value case final String text when text.isNotEmpty) {
+              yield GenerationChunk<T>(
+                providerId: response.providerId,
+                delta: text,
+              );
+            }
+          }
+          yield GenerationChunk<T>.done(response);
         }
       case _Emulate(:final stepRequest, :final streams):
         GenerationResponse<_Step<T>>? last;
@@ -135,15 +139,7 @@ final class EmulatedTools implements SeiseiProvider {
             delta: text,
           );
         }
-        yield GenerationChunk<T>(
-          providerId: response.providerId,
-          value: response.hasValue ? response.value : null,
-          toolCalls: response.toolCalls,
-          finishReason: response.finishReason,
-          usage: response.usage,
-          rawValue: response.rawValue,
-          isDone: true,
-        );
+        yield GenerationChunk<T>.done(response);
     }
   }
 
@@ -174,7 +170,7 @@ final class EmulatedTools implements SeiseiProvider {
         : flattenConversation(request.messages, tools: true);
     final stepRequest = GenerationRequest<_Step<T>>.conversation(
       messages: messages,
-      decode: (raw) => step.decode(raw, request, messages: request.messages),
+      decode: (raw) => step.decode(raw, request),
       instructions: [
         ?request.instructions,
         step.instructions,
@@ -194,8 +190,9 @@ final class EmulatedTools implements SeiseiProvider {
   /// with system messages kept ahead of it.
   ///
   /// A single user turn is returned as it is. Tool calls and results become
-  /// lines of the transcript. Set [tools] when the reply is a tool step, so
-  /// the closing line asks for the next step.
+  /// lines of the transcript. Images move to the new message, in order, and
+  /// the transcript marks where each one was. Set [tools] when the reply is a
+  /// tool step, so the closing line asks for the next step.
   static List<GenerationMessage> flattenConversation(
     List<GenerationMessage> messages, {
     bool tools = false,
@@ -207,15 +204,22 @@ final class EmulatedTools implements SeiseiProvider {
       return messages;
     }
     final transcript = StringBuffer('Conversation so far:\n');
+    final images = <GenerationImage>[];
     for (final turn in turns) {
-      transcript.writeln(_line(turn));
+      transcript.writeln(
+        [
+          _line(turn),
+          for (final image in turn.images)
+            '[image ${(images..add(image)).length}]',
+        ].join(' '),
+      );
     }
     transcript.write(
       tools ? '\nChoose the next step.' : "\nWrite the assistant's next reply.",
     );
     return [
       ...messages.where((message) => message.role == GenerationRole.system),
-      GenerationMessage.user(transcript.toString()),
+      GenerationMessage.user(transcript.toString(), images: images),
     ];
   }
 }
@@ -224,8 +228,18 @@ final class EmulatedTools implements SeiseiProvider {
 extension EmulatedToolsProvider on SeiseiProvider {
   /// This provider with tool calling and conversations emulated over its
   /// structured output. See [EmulatedTools].
-  SeiseiProvider withEmulatedTools() =>
-      this is EmulatedTools ? this : EmulatedTools(this);
+  ///
+  /// A `SeiseiRouter` comes back with each of its providers wrapped.
+  SeiseiProvider withEmulatedTools() => switch (this) {
+    final EmulatedTools wrapped => wrapped,
+    final SeiseiRouter router => SeiseiRouter(
+      [for (final provider in router.providers) provider.withEmulatedTools()],
+      id: router.id,
+      allowCloudFallback: router.allowCloudFallback,
+      onDecision: router.onDecision,
+    ),
+    _ => EmulatedTools(this),
+  };
 }
 
 Set<ModelCapability> _withoutEmulated(Set<ModelCapability> capabilities) => {
@@ -365,11 +379,7 @@ final class _StepFormat {
   late final ObjectSchema schema;
   late final String instructions;
 
-  _Step<T> decode<T>(
-    Object? raw,
-    GenerationRequest<T> request, {
-    required List<GenerationMessage> messages,
-  }) {
+  _Step<T> decode<T>(Object? raw, GenerationRequest<T> request) {
     final step = schema.checkOutput(raw)['step']! as Map;
     final action = step['action']! as String;
     if (action == EmulatedTools.answerAction) {
@@ -379,13 +389,9 @@ final class _StepFormat {
         text: _textAnswer ? answer as String? : null,
       );
     }
-    final previous = messages.fold(
-      0,
-      (count, message) => count + message.toolCalls.length,
-    );
     return _Step.call(
       ToolCall(
-        id: 'call_${previous + 1}',
+        id: _newCallId(),
         name: action,
         arguments: _arguments[action]!.decode(step['arguments']),
       ),
@@ -393,20 +399,34 @@ final class _StepFormat {
   }
 }
 
+/// A random id, unique in a conversation even when its older messages were
+/// left out of the request.
+String _newCallId() {
+  String part() =>
+      _random.nextInt(0x100000000).toRadixString(16).padLeft(8, '0');
+  return 'call_${part()}${part()}';
+}
+
+final _random = Random();
+
 /// How one tool's arguments appear in the step, and how they come back.
 final class _ToolArguments {
   _ToolArguments(this.schema, {this.asText = false});
 
   factory _ToolArguments.of(ToolDefinition tool) {
+    final typed = tool.input;
+    if (typed == null && _takesNoArguments(tool.parameters)) {
+      return _ToolArguments(null);
+    }
     final input =
-        tool.input ?? _fromJsonSchema(tool.parameters, '${tool.name}_args');
-    if (input is ObjectSchema) {
-      if (input.required.isEmpty && input.optional.isEmpty) {
-        return _ToolArguments(null);
-      }
+        typed ?? _fromJsonSchema(tool.parameters, '${tool.name}_args');
+    final hasFields =
+        input is ObjectSchema &&
+        (input.required.isNotEmpty || input.optional.isNotEmpty);
+    if (input is ObjectSchema && (hasFields || !input.allowUnknown)) {
+      if (!hasFields) return _ToolArguments(null);
       return _ToolArguments(_named(input, input.name ?? '${tool.name}_args'));
     }
-    if (_isEmptyObject(tool.parameters)) return _ToolArguments(null);
     return _ToolArguments(
       StringSchema(
         description:
@@ -451,16 +471,26 @@ ObjectSchema _named(ObjectSchema schema, String name) {
   );
 }
 
-bool _isEmptyObject(Map<String, Object?> parameters) {
-  final keys = parameters.keys.toSet()..removeAll(['type', 'description']);
-  return keys.isEmpty &&
-      (parameters['type'] == null || parameters['type'] == 'object');
+/// Whether [parameters] name no argument and do not invite any others.
+bool _takesNoArguments(Map<String, Object?> parameters) {
+  final properties = parameters['properties'];
+  return (properties == null || (properties is Map && properties.isEmpty)) &&
+      (parameters['type'] == null || parameters['type'] == 'object') &&
+      !_isOpen(parameters) &&
+      !_composed.any(parameters.containsKey);
 }
+
+/// Whether the object schema [json] asks for fields it does not name.
+bool _isOpen(Map<Object?, Object?> json) =>
+    json['additionalProperties'] == true || json['additionalProperties'] is Map;
+
+/// Keywords that change what a schema accepts and have no [Schema] form.
+const _composed = ['anyOf', 'oneOf', 'allOf', 'not', 'const', r'$ref'];
 
 /// Converts the common subset of JSON Schema to a [Schema], naming nested
 /// objects after [name]. Returns `null` for anything outside it.
 Schema? _fromJsonSchema(Object? json, String name) {
-  if (json is! Map) return null;
+  if (json is! Map || _composed.any(json.containsKey)) return null;
   final description = json['description'] as String?;
   final enumValues = json['enum'];
   if (enumValues is List) {
@@ -506,6 +536,10 @@ Schema? _fromJsonSchema(Object? json, String name) {
       final properties = json['properties'] ?? const <String, Object?>{};
       final requiredNames = json['required'] ?? const <Object?>[];
       if (properties is! Map || requiredNames is! List) return null;
+      if (_isOpen(json)) return null;
+      if (properties.isEmpty && json['additionalProperties'] != false) {
+        return null;
+      }
       final required = <String, Schema>{};
       final optional = <String, Schema>{};
       for (final MapEntry(:key, :value) in properties.entries) {

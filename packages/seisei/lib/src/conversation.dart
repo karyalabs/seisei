@@ -36,8 +36,8 @@ final class Conversation {
   /// Starts a conversation on [client], optionally from an earlier
   /// [history].
   ///
-  /// [instructions], [tools], [approval], [maxSteps], [options] and
-  /// [privacyPolicy] apply to every turn.
+  /// [instructions], [tools], [approval], [maxSteps], [options], [timeout]
+  /// and [privacyPolicy] apply to every turn.
   ///
   /// With [maxMessages], each request carries at most that many history
   /// messages: the oldest whole turns are left out (never a tool call
@@ -53,9 +53,10 @@ final class Conversation {
     this.maxSteps = 8,
     this.maxMessages,
     this.options = const GenerationOptions(),
+    this.timeout,
     this.privacyPolicy = PrivacyPolicy.onDevicePreferred,
   }) : tools = List.unmodifiable(tools),
-       _history = List.of(history) {
+       _history = [for (final message in history) message.snapshot()] {
     if (maxMessages case final max? when max < 1) {
       throw ArgumentError.value(max, 'maxMessages', 'Must be at least 1.');
     }
@@ -77,6 +78,7 @@ final class Conversation {
     int maxSteps = 8,
     int? maxMessages,
     GenerationOptions options = const GenerationOptions(),
+    Duration? timeout,
     PrivacyPolicy privacyPolicy = PrivacyPolicy.onDevicePreferred,
   }) {
     return Conversation(
@@ -88,6 +90,7 @@ final class Conversation {
       maxSteps: maxSteps,
       maxMessages: maxMessages,
       options: options,
+      timeout: timeout,
       privacyPolicy: privacyPolicy,
     );
   }
@@ -140,6 +143,10 @@ final class Conversation {
   /// Sampling options for turns that do not set their own.
   final GenerationOptions options;
 
+  /// Longest each generation of a turn may take, for the ones started with
+  /// [send], [ask] or [retry]. Time a tool or the user takes does not count.
+  final Duration? timeout;
+
   /// Where turns may run, for the ones started with [send], [ask] or
   /// [retry]. A cloud provider needs [PrivacyPolicy.cloudAllowed], or a
   /// `SeiseiRouter` that allows cloud fallback. [sendRequest] uses the
@@ -151,7 +158,13 @@ final class Conversation {
   Run<Object?>? _active;
   List<GenerationMessage>? _pending;
   _Turn? _failed;
-  _Turn? _last;
+
+  /// Finished turns from this session and where each one starts in
+  /// [_history]. Restored turns are not in it.
+  final _finished = <({int start, _Turn turn})>[];
+
+  /// The turn [retry] took out of [_history], put back if its run fails.
+  ({List<GenerationMessage> messages, _Turn? turn})? _replaced;
 
   /// Every finished turn, oldest message first.
   List<GenerationMessage> get history => List.unmodifiable(_history);
@@ -172,6 +185,9 @@ final class Conversation {
 
   /// Messages of the last turn that failed or was cancelled, until the next
   /// turn starts or [undo] or [clear] drops it. [retry] sends it again.
+  ///
+  /// `null` when the run was a [retry] of a finished turn: that turn is back
+  /// in [history] with its earlier answer.
   List<GenerationMessage>? get failed => _failed?.messages;
 
   /// Sends [text], and any [images] it refers to, as the next user turn and
@@ -187,6 +203,7 @@ final class Conversation {
         images: images,
         options: options,
         privacyPolicy: privacyPolicy,
+        timeout: timeout,
         cancellation: cancellation,
       ),
     );
@@ -210,6 +227,7 @@ final class Conversation {
         images: images,
         options: options,
         privacyPolicy: privacyPolicy,
+        timeout: timeout,
         cancellation: cancellation,
       ),
     );
@@ -219,42 +237,55 @@ final class Conversation {
   /// go after [history]. Use it for messages that are not plain text or for
   /// per-turn options, schemas or metadata.
   ///
-  /// The request gets this conversation's [instructions] when it has none,
-  /// and its tools are sent along with [tools].
-  Run<T> sendRequest<T>(GenerationRequest<T> request) {
+  /// The request gets this conversation's [instructions] when it has none.
+  /// This turn may also call the tools in [tools], next to the
+  /// conversation's own.
+  Run<T> sendRequest<T>(
+    GenerationRequest<T> request, {
+    List<Tool<Object?, Object?>> tools = const [],
+  }) {
     if (isBusy) {
       throw StateError('A turn is already in progress.');
     }
-    final turn = _Turn(
-      request.messages,
-      (messages) => _start<T>(request.copyWith(messages: messages)),
+    Run<T> start(
+      List<GenerationMessage> context,
+      CancellationToken? cancellation,
+    ) => _start<T>(
+      request.copyWith(
+        messages: context,
+        cancellation: cancellation,
+        clearCancellation: cancellation == null,
+      ),
+      tools: tools,
     );
-    _last = null;
-    final run = _start(request.copyWith(messages: _context(request.messages)));
-    _track(turn, run);
+    final run = start(_context(request.messages), request.cancellation);
+    _track(_Turn(request.messages, start), run);
     return run;
   }
 
   /// Sends a turn again: the [failed] one when there is one, otherwise the
-  /// last turn in [history], which is dropped first.
+  /// last turn in [history].
+  ///
+  /// A turn in [history] leaves it while the run is in progress. The new
+  /// answer takes the place of the old one, or the turn comes back as it was
+  /// when the run fails.
   ///
   /// The run has the result type of the original turn (a `Run<String>`
   /// for [send] and for turns restored from JSON). Throws a [StateError]
   /// while [isBusy] or when there is no turn to retry.
-  Run<Object?> retry() {
+  Run<Object?> retry({CancellationToken? cancellation}) {
     if (isBusy) {
       throw StateError('A turn is already in progress.');
     }
-    if (_failed case final failed?) return _rerun(failed);
+    if (_failed case final failed?) return _rerun(failed, cancellation);
     final start = _lastTurnStart();
     if (start < 0) {
       throw StateError('There is no turn to retry.');
     }
-    final last = _last;
-    final messages = _history.sublist(start);
-    _history.removeRange(start, _history.length);
+    final (:messages, turn: finished) = _takeTurn(start);
+    _replaced = (messages: messages, turn: finished);
     final turn =
-        last ??
+        finished ??
         _Turn(
           [
             ...messages.takeWhile(
@@ -263,16 +294,18 @@ final class Conversation {
                   message.role != GenerationRole.tool,
             ),
           ],
-          (messages) => _start<String>(
+          (messages, cancellation) => _start<String>(
             GenerationRequest<String>.conversation(
               messages: messages,
               decode: GenerationRequest.decodeAsText,
               options: options,
               privacyPolicy: privacyPolicy,
+              timeout: timeout,
+              cancellation: cancellation,
             ),
           ),
         );
-    return _rerun(turn);
+    return _rerun(turn, cancellation);
   }
 
   /// Drops the last turn from [history] (or the [failed] one, when there is
@@ -291,9 +324,7 @@ final class Conversation {
     }
     final start = _lastTurnStart();
     if (start < 0) return const [];
-    final removed = _history.sublist(start);
-    _history.removeRange(start, _history.length);
-    _last = null;
+    final removed = _takeTurn(start).messages;
     _notify();
     return removed;
   }
@@ -307,7 +338,7 @@ final class Conversation {
     }
     _history.clear();
     _failed = null;
-    _last = null;
+    _finished.clear();
     _notify();
   }
 
@@ -318,8 +349,10 @@ final class Conversation {
   ///  "body": {"messages": [{"role": "user", "text": "Hi"}]}}
   /// ```
   ///
-  /// Only the history is saved; a turn in progress is not.
-  Map<String, Object?> toJson() => _format.encode(_history);
+  /// Only the history is saved; a turn in progress is not. While a turn is
+  /// being retried, its earlier answer is.
+  Map<String, Object?> toJson() =>
+      _format.encode([..._history, ...?_replaced?.messages]);
 
   /// Cancels the turn in progress, if any, and closes [changes].
   Future<void> close() {
@@ -327,8 +360,8 @@ final class Conversation {
     return _changes.close();
   }
 
-  Run<Object?> _rerun(_Turn turn) {
-    final run = turn.start(_context(turn.messages));
+  Run<Object?> _rerun(_Turn turn, CancellationToken? cancellation) {
+    final run = turn.start(_context(turn.messages), cancellation);
     _track(turn, run);
     return run;
   }
@@ -339,28 +372,53 @@ final class Conversation {
     _active = run;
     _notify();
     run.result
-        .then(
-          (_) {
-            _history
-              ..addAll(turn.messages)
-              ..addAll(_answer(run.log));
-            _last = turn;
-            _settle();
-          },
-          onError: (Object _) {
-            _failed = turn;
-            _settle();
-          },
-        )
+        .then((_) => _land(turn, _answer(run.log)))
+        // An answer that cannot be written as JSON counts as a failure too.
+        .catchError((Object _) => _putBack(turn))
+        .whenComplete(_settle)
         .ignore();
   }
 
-  Run<T> _start<T>(GenerationRequest<T> request) {
+  void _land(_Turn turn, List<GenerationMessage> answer) {
+    _finished.add((start: _history.length, turn: turn));
+    _history
+      ..addAll(turn.messages)
+      ..addAll(answer);
+    _replaced = null;
+  }
+
+  void _putBack(_Turn turn) {
+    final replaced = _replaced;
+    if (replaced == null) {
+      _failed = turn;
+      return;
+    }
+    if (replaced.turn case final turn?) {
+      _finished.add((start: _history.length, turn: turn));
+    }
+    _history.addAll(replaced.messages);
+    _replaced = null;
+  }
+
+  /// Takes the last turn, which starts at [start], out of the history.
+  ({List<GenerationMessage> messages, _Turn? turn}) _takeTurn(int start) {
+    final messages = _history.sublist(start);
+    _history.removeRange(start, _history.length);
+    return (
+      messages: messages,
+      turn: _finished.isEmpty ? null : _finished.removeLast().turn,
+    );
+  }
+
+  Run<T> _start<T>(
+    GenerationRequest<T> request, {
+    List<Tool<Object?, Object?>> tools = const [],
+  }) {
     return client.run(
       request.instructions == null && instructions != null
           ? request.copyWith(instructions: instructions)
           : request,
-      tools: tools,
+      tools: [...this.tools, ...tools],
       approval: approval,
       maxSteps: maxSteps,
     );
@@ -376,8 +434,18 @@ final class Conversation {
     if (!_changes.isClosed) _changes.add(null);
   }
 
-  int _lastTurnStart() =>
-      _history.lastIndexWhere((m) => m.role == GenerationRole.user);
+  /// Where the last turn starts, or -1. A restored turn starts at the first
+  /// of the user messages before its answer.
+  int _lastTurnStart() {
+    if (_finished.isNotEmpty) return _finished.last.start;
+    bool isUser(GenerationMessage message) =>
+        message.role == GenerationRole.user;
+    var start = _history.lastIndexWhere(isUser);
+    while (start > 0 && isUser(_history[start - 1])) {
+      start--;
+    }
+    return start;
+  }
 
   /// History plus [turn], without the oldest whole turns past
   /// [maxMessages].
@@ -442,7 +510,11 @@ final class _Turn {
   const _Turn(this.messages, this.start);
 
   final List<GenerationMessage> messages;
-  final Run<Object?> Function(List<GenerationMessage> context) start;
+  final Run<Object?> Function(
+    List<GenerationMessage> context,
+    CancellationToken? cancellation,
+  )
+  start;
 }
 
 /// Runs [decode], putting [path] in front of any [DecodeException] path.

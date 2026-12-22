@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:seisei/seisei.dart';
@@ -215,4 +216,110 @@ void main() {
       throwsA(isA<DecodeException>().having((e) => e.path, 'path', '/type')),
     );
   });
+
+  test('should not start a tool once the run is cancelled', () async {
+    // The text and the call arrive together, so the app cancels in between.
+    final run = SeiseiClient(
+      provider: _OneChunkProvider(
+        GenerationChunk(
+          providerId: 'model',
+          delta: 'Saving.',
+          toolCalls: [_call('b', 'save')],
+          isDone: true,
+        ),
+      ),
+    ).run(_request(), tools: [_save], approval: ApprovalPolicy.allowAll);
+    run.events.listen((event) {
+      if (event is TextDelta) run.cancel();
+    });
+
+    await expectLater(run.result, throwsSeiseiError(SeiseiErrorCode.cancelled));
+    expect(_saved, isEmpty);
+  });
+
+  test('should end at once when cancelled during a stuck tool', () async {
+    final started = Completer<void>();
+    final run =
+        SeiseiClient(
+          provider: ScriptedProvider(
+            id: 'model',
+            replies: [
+              ScriptedReply.toolCalls([_call('a', 'stuck')]),
+            ],
+          ),
+        ).run(
+          _request(),
+          tools: [
+            Tool.json(
+              name: 'stuck',
+              description: 'Never returns.',
+              effect: Effect.read,
+              handler: (_) {
+                started.complete();
+                return Completer<Object?>().future;
+              },
+            ),
+          ],
+        );
+    await started.future;
+    run.cancel();
+
+    await expectLater(run.result, throwsSeiseiError(SeiseiErrorCode.cancelled));
+    expect(run.decide('a', const ApprovalDecision.approve()), isFalse);
+  });
+
+  test('should not run tool calls from a reply that was cut off', () async {
+    final run = SeiseiClient(
+      provider: _OneChunkProvider(
+        GenerationChunk(
+          providerId: 'model',
+          toolCalls: [_call('b', 'save')],
+          finishReason: FinishReason.length,
+          usage: const GenerationUsage(inputTokens: 5, outputTokens: 9),
+          isDone: true,
+        ),
+      ),
+    ).run(_request(), tools: [_save], approval: ApprovalPolicy.allowAll);
+
+    await expectLater(run.result, throwsSeiseiError(SeiseiErrorCode.truncated));
+    expect(_saved, isEmpty);
+    final step = run.log.events.whereType<StepFinished>().single;
+    expect(step.finishReason, FinishReason.length);
+    expect(step.usage?.outputTokens, 9);
+    expect(RunLog.fromJson(run.log.toJson()), run.log);
+  });
+
+  test('should tell the model when a tool returns something that is not '
+      'JSON', () async {
+    final result = await Tool.json(
+      name: 'now',
+      description: 'The time.',
+      effect: Effect.read,
+      handler: (_) => DateTime(2026),
+    ).invoke(_call('a', 'now'));
+
+    expect(result.isError, isTrue);
+  });
+}
+
+/// Streams one final chunk.
+final class _OneChunkProvider implements SeiseiProvider {
+  const _OneChunkProvider(this.chunk);
+
+  final GenerationChunk<String> chunk;
+
+  @override
+  String get id => 'model';
+
+  @override
+  Future<ProviderAvailability> availability() async =>
+      const ProviderAvailability.available();
+
+  @override
+  Future<GenerationResponse<T>> generate<T>(GenerationRequest<T> request) =>
+      throw UnimplementedError();
+
+  @override
+  Stream<GenerationChunk<T>> stream<T>(GenerationRequest<T> request) =>
+      Stream.value(chunk as GenerationChunk<T>);
 }

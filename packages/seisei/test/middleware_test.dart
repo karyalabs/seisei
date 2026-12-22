@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:seisei/seisei.dart';
 import 'package:seisei_test/seisei_test.dart';
 import 'package:test/test.dart';
@@ -24,7 +26,7 @@ final class _MeteredProvider implements SeiseiProvider {
 
   @override
   Future<ProviderAvailability> availability() async {
-    return ProviderAvailability.available(
+    return const ProviderAvailability.available(
       capabilities: {
         ModelCapability.structuredGeneration,
         ModelCapability.streaming,
@@ -70,6 +72,10 @@ void main() {
       expect(policy.delayAfter(2), const Duration(milliseconds: 1500));
       expect(policy.delayAfter(3), const Duration(milliseconds: 2250));
       expect(policy.delayAfter(5), isNull);
+      expect(
+        const RetryPolicy(maxAttempts: 9999, jitter: 0).delayAfter(5000),
+        const Duration(seconds: 20),
+      );
     });
 
     test('should use Retry-After and give up when it is too long', () {
@@ -213,4 +219,61 @@ void main() {
       expect(meter.total.totalTokens, 18);
     });
   });
+
+  test('should stop a stalled stream at the timeout or when the listener '
+      'leaves', () async {
+    final stalled = _StalledProvider();
+    final client = SeiseiClient(
+      provider: SeiseiRouter([stalled.withRetry()]),
+    );
+    await expectLater(
+      client
+          .stream(
+            _request().copyWith(timeout: const Duration(milliseconds: 20)),
+          )
+          .toList(),
+      throwsSeiseiError(SeiseiErrorCode.timeout),
+    );
+
+    final subscription = client.stream(_request()).listen((_) {});
+    await pumpEventQueue();
+    await subscription.cancel();
+    expect(stalled.last!.cancellation!.isCancelled, isTrue);
+  });
+
+  test('should count a stream as finished when the listener stops at the '
+      'done chunk', () async {
+    final meter = UsageMeter();
+    await SeiseiClient(
+      provider: _MeteredProvider('a').observe(meter.record),
+    ).stream(_request()).firstWhere((chunk) => chunk.isDone);
+    await pumpEventQueue();
+
+    expect(meter.total.failures, 0);
+    expect(meter.total.outputTokens, 1);
+  });
+}
+
+/// Never answers and ignores the request's timeout and cancellation.
+final class _StalledProvider implements SeiseiProvider {
+  GenerationRequest<Object?>? last;
+
+  @override
+  String get id => 'stalled';
+
+  @override
+  Future<ProviderAvailability> availability() async =>
+      const ProviderAvailability.available(
+        capabilities: {ModelCapability.streaming},
+      );
+
+  @override
+  Future<GenerationResponse<T>> generate<T>(GenerationRequest<T> request) =>
+      Completer<GenerationResponse<T>>().future;
+
+  @override
+  Stream<GenerationChunk<T>> stream<T>(GenerationRequest<T> request) async* {
+    last = request;
+    await Completer<void>().future;
+  }
 }

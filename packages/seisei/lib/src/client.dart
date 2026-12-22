@@ -1,4 +1,5 @@
 import 'package:kiso/kiso.dart';
+import 'package:seisei/src/cancellation.dart';
 import 'package:seisei/src/capability.dart';
 import 'package:seisei/src/error.dart';
 import 'package:seisei/src/message.dart';
@@ -24,8 +25,15 @@ final class SeiseiClient {
   }
 
   /// Streams typed chunks through the configured provider.
+  ///
+  /// Cancelling the subscription stops the request, even while the model is
+  /// silent, just as cancelling the request's token does.
   Stream<GenerationChunk<T>> stream<T>(GenerationRequest<T> request) {
-    return provider.stream(request);
+    return cancellableStream(
+      request.cancellation,
+      (cancellation) =>
+          provider.stream(request.copyWith(cancellation: cancellation)),
+    );
   }
 
   /// Answers [prompt] in text.
@@ -38,6 +46,8 @@ final class SeiseiClient {
     String? instructions,
     GenerationOptions options = const GenerationOptions(),
     PrivacyPolicy privacyPolicy = PrivacyPolicy.onDevicePreferred,
+    Duration? timeout,
+    CancellationToken? cancellation,
   }) {
     return generate(
       GenerationRequest.text(
@@ -46,6 +56,8 @@ final class SeiseiClient {
         instructions: instructions,
         options: options,
         privacyPolicy: privacyPolicy,
+        timeout: timeout,
+        cancellation: cancellation,
       ),
     );
   }
@@ -61,6 +73,8 @@ final class SeiseiClient {
     String? instructions,
     GenerationOptions options = const GenerationOptions(),
     PrivacyPolicy privacyPolicy = PrivacyPolicy.onDevicePreferred,
+    Duration? timeout,
+    CancellationToken? cancellation,
   }) {
     return generate(
       GenerationRequest<T>.structured(
@@ -71,6 +85,8 @@ final class SeiseiClient {
         instructions: instructions,
         options: options,
         privacyPolicy: privacyPolicy,
+        timeout: timeout,
+        cancellation: cancellation,
       ),
     );
   }

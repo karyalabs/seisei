@@ -132,35 +132,36 @@ final class Tool<I, O> {
   /// Validates and decodes [call]'s arguments, runs the handler and returns
   /// the result for the model.
   ///
-  /// Never throws: bad arguments and anything the decoder or handler throws
+  /// Never throws: bad arguments, anything the decoder or handler throws,
+  /// and output that is not JSON-compatible
   /// come back as a [ToolResult] with [ToolResult.isError] set.
   Future<ToolResult> invoke(ToolCall call) async {
-    final input = this.input;
-    final arguments = input == null
-        ? call.arguments
-        : input.dropAbsentNulls(call.arguments)! as Map<String, Object?>;
-    final errors = input?.validate(arguments) ?? const [];
-    if (errors.isNotEmpty) {
-      return ToolResult(
-        callId: call.id,
-        name: name,
-        content: {
-          'error': 'invalid_arguments',
-          'details': [
-            for (final error in errors) '$error: ${error.message}',
-          ],
-        },
-        isError: true,
-      );
-    }
     try {
+      final input = this.input;
+      final arguments = input == null
+          ? call.arguments
+          : input.dropAbsentNulls(call.arguments)! as Map<String, Object?>;
+      final errors = input?.validate(arguments) ?? const [];
+      if (errors.isNotEmpty) {
+        return ToolResult(
+          callId: call.id,
+          name: name,
+          content: {
+            'error': 'invalid_arguments',
+            'details': [
+              for (final error in errors) '$error: ${error.message}',
+            ],
+          },
+          isError: true,
+        );
+      }
       final output = await _handler(_decode(arguments));
       final encode = _encode;
-      return ToolResult(
-        callId: call.id,
-        name: name,
-        content: encode == null ? output : encode(output),
-      );
+      final content = encode == null ? output : encode(output);
+      // Fails here, where the model hears of it, rather than when the
+      // result is sent or a chat is saved.
+      jsonEncode(content);
+      return ToolResult(callId: call.id, name: name, content: content);
     } on Object catch (error) {
       return ToolResult(
         callId: call.id,

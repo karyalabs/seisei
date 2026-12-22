@@ -19,13 +19,28 @@
   dashes.
 - **Breaking:** `GenerationAbort` moved from `package:seisei/seisei.dart` to
   the new `package:seisei/provider.dart`.
+- **Breaking:** `Run.decide` returns whether the call was still waiting
+  instead of throwing, and a request passed to `run` may not declare `tools`
+  of its own. `Conversation.sendRequest` takes `tools:` for one turn.
+- **Breaking:** `ModelCapability` is an extension type, so `const` sets of
+  capabilities work.
+- `Run.cancel` ends the run at once, and no tool starts after it. Tool calls
+  in a reply that was cut off are not run. `StepFinished` carries
+  `finishReason` and `usage`.
+- Cancelling a `SeiseiClient.stream` subscription stops the request.
+- `Conversation.retry` keeps the old answer when the new run fails and works
+  after a cancelled turn. `Conversation`, `generateText` and
+  `generateStructured` take a `timeout`.
+- A router reports the last failed attempt rather than a later skip, and
+  reaches the on-device providers of a nested router.
 - **Breaking:** `PrivacyPolicyRejectedException` is no longer `const`. Its
   default message now names the provider and says how to allow it.
 - Add `package:seisei/provider.dart`, a library for provider authors:
   `checkCanServe` for capability and privacy checks, `decodeText`,
   `decodeValue` and `decodePartial` on requests, `ReplyStream` and
   `PartialJsonParser` for streamed structured output, `parseToolArguments`,
-  `buildResponse`, which refuses a cut-off tool call, and `GenerationAbort`. HTTP providers can also use `package:seisei_http`.
+  `buildResponse`, which refuses a cut-off tool call, and `GenerationAbort`.
+  HTTP providers can also use `package:seisei_http`.
 - Add `SeiseiClient.generateText` and `GenerationRequest.text`, which need no
   decoder, and `GenerationRequest.decodeAsText`.
 - `SeiseiClient.generateStructured` takes `images`.

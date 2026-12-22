@@ -252,6 +252,14 @@ final class GenerationMessage {
       images = const [],
       toolCalls = const [];
 
+  const GenerationMessage._({
+    required this.role,
+    required this.text,
+    required this.images,
+    required this.toolCalls,
+    required this.toolResult,
+  });
+
   /// Decodes a message written by [toJson].
   ///
   /// Decoding is strict: an unknown `role`, a missing or mistyped field, or
@@ -359,6 +367,21 @@ final class GenerationMessage {
       'toolCalls': [for (final call in toolCalls) call.toJson()],
     if (toolResult case final result?) 'result': result.toJson(),
   };
+
+  /// This message with its own copies of [images] and [toolCalls], so a
+  /// caller that reuses its list, such as a composer that clears its
+  /// attachments after sending, does not change it.
+  @internal
+  GenerationMessage snapshot() {
+    if (images.isEmpty && toolCalls.isEmpty) return this;
+    return GenerationMessage._(
+      role: role,
+      text: text,
+      images: List.unmodifiable(images),
+      toolCalls: List.unmodifiable(toolCalls),
+      toolResult: toolResult,
+    );
+  }
 
   @override
   bool operator ==(Object other) {

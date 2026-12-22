@@ -4,7 +4,7 @@ import 'package:test/test.dart';
 
 void main() {
   test('fake provider streams scripted deltas and final typed value', () async {
-    final provider = FakeProvider(
+    const provider = FakeProvider(
       id: 'fake',
       capabilities: {
         ModelCapability.structuredGeneration,
@@ -35,7 +35,7 @@ void main() {
   test(
     'fake provider streams typed partial snapshots before final value',
     () async {
-      final provider = FakeProvider(
+      const provider = FakeProvider(
         id: 'fake',
         capabilities: {
           ModelCapability.structuredGeneration,

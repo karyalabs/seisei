@@ -8,7 +8,7 @@ Future<void> main() async {
     name: 'Summary',
     required: {'text': StringSchema()},
   );
-  final provider = FakeProvider(
+  const provider = FakeProvider(
     id: 'offline',
     capabilities: {
       ModelCapability.structuredGeneration,
@@ -18,7 +18,7 @@ Future<void> main() async {
       'text': 'Seisei defines typed, testable generation contracts for Dart.',
     },
   );
-  final client = SeiseiClient(provider: provider);
+  const client = SeiseiClient(provider: provider);
 
   final response = await client.generate(
     GenerationRequest<_Summary>(

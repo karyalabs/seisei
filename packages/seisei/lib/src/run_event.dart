@@ -1,6 +1,7 @@
 import 'package:kiso/kiso.dart';
 import 'package:meta/meta.dart';
 import 'package:seisei/src/error.dart';
+import 'package:seisei/src/response.dart';
 import 'package:seisei/src/tool.dart';
 
 /// Something that happened during a `Run`.
@@ -33,6 +34,8 @@ sealed class RunEvent {
           (call) => ToolCall.fromJson(_map(call)),
         ),
         output: json['output'],
+        finishReason: _finishReason(json),
+        usage: _usage(json),
       ),
       'tool_requested' => ToolRequested(
         step: step(),
@@ -136,6 +139,8 @@ final class StepFinished extends RunEvent {
     required this.step,
     required this.toolCalls,
     this.output,
+    this.finishReason,
+    this.usage,
   });
 
   /// Generation that finished.
@@ -148,6 +153,13 @@ final class StepFinished extends RunEvent {
   /// called tools.
   final Object? output;
 
+  /// Why the model stopped, when the provider said. An answer with
+  /// [FinishReason.length] was cut off at the output token limit.
+  final FinishReason? finishReason;
+
+  /// Tokens this generation used, when the provider reported them.
+  final GenerationUsage? usage;
+
   @override
   String get type => 'step_finished';
 
@@ -157,6 +169,12 @@ final class StepFinished extends RunEvent {
     'step': step,
     'toolCalls': [for (final call in toolCalls) call.toJson()],
     'output': output,
+    'finishReason': ?finishReason?.name,
+    if (usage case final usage?)
+      'usage': {
+        'inputTokens': ?usage.inputTokens,
+        'outputTokens': ?usage.outputTokens,
+      },
   };
 }
 
@@ -349,7 +367,7 @@ final class RunLog {
       return RunLog([
         for (var i = 0; i < events.length; i++)
           _at(
-            '/body/events/$i',
+            '/events/$i',
             () => RunEvent.fromJson(_map(events[i])),
           ),
       ]);
@@ -408,6 +426,31 @@ Effect _effect(Map<String, Object?> json) {
     'Unknown tool effect "$name".',
     path: '/effect',
     source: json,
+  );
+}
+
+FinishReason? _finishReason(Map<String, Object?> json) {
+  final name = _read<String?>(json, 'finishReason');
+  if (name == null) return null;
+  for (final reason in FinishReason.values) {
+    if (reason.name == name) return reason;
+  }
+  throw DecodeException(
+    'Unknown finish reason "$name".',
+    path: '/finishReason',
+    source: json,
+  );
+}
+
+GenerationUsage? _usage(Map<String, Object?> json) {
+  if (json['usage'] == null) return null;
+  final usage = _at('/usage', () => _map(json['usage']));
+  return _at(
+    '/usage',
+    () => GenerationUsage(
+      inputTokens: _read(usage, 'inputTokens'),
+      outputTokens: _read(usage, 'outputTokens'),
+    ),
   );
 }
 

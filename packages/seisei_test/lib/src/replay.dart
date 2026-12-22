@@ -21,7 +21,7 @@ final class ReplayProvider implements SeiseiProvider {
 
   @override
   Future<ProviderAvailability> availability() async {
-    return ProviderAvailability.available(
+    return const ProviderAvailability.available(
       capabilities: {
         ModelCapability.structuredGeneration,
         ModelCapability.streaming,
@@ -70,6 +70,8 @@ final class ReplayProvider implements SeiseiProvider {
       value: finished.toolCalls.isEmpty
           ? request.decode(finished.output)
           : null,
+      finishReason: finished.finishReason,
+      usage: finished.usage,
       isDone: true,
     );
   }

@@ -340,7 +340,8 @@ final restored = Conversation.fromJson(await load(), client);
 ```
 
 A turn that fails or is cancelled leaves `history` alone and waits in `failed`
-for `retry()`. `undo()` drops the last turn, `ask<T>` asks for a structured
+for `retry()`. Retrying a finished turn keeps its old answer until the new one
+arrives. `undo()` drops the last turn, `ask<T>` asks for a structured
 answer, and `sendRequest` sends any `GenerationRequest` under its own privacy
 policy. Saved chats include their images, so they can be large. Pass the
 instructions, tools and policy again when you restore one. See

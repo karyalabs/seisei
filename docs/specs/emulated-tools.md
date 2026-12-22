@@ -29,8 +29,8 @@ tools and on-device inference.
   ```
 
   A tool step comes back as `GenerationResponse.toolCalls` with one call
-  (id `call_<n>`, counting the calls already in the conversation), so `Run`
-  works unchanged. An answer is decoded with the request's own decoder; a
+  (with a random id, so ids stay unique when old messages are left out), so
+  `Run` works unchanged. An answer is decoded with the request's own decoder; a
   text answer is also streamed as one `delta` chunk.
 - Instructions are the request's, then a short tool-choice paragraph and
   one line per tool (`- name: description`). Small models follow short
@@ -40,11 +40,14 @@ tools and on-device inference.
   `Assistant called <tool> <json args>`, `<tool> returned|failed: <result>`,
   then "Choose the next step." System messages stay system messages. A
   multi-turn `inner` keeps the turns, with tool calls and results as text.
-  Multi-turn requests without tools are flattened the same way.
+  Multi-turn requests without tools are flattened the same way. The images of
+  every turn go on that message, marked `[image 1]` and so on where they were.
 - Requests go to `inner` unchanged when it has `toolCalling`, or when the
   request has no tools and is single-turn (or `inner` has `multiTurn`).
 - Streaming uses `inner.stream` when it reports `streaming`, and emits one
   final chunk; partial step snapshots are not forwarded.
+- A router reports what any one of its providers can do, so wrapping it would
+  skip emulation. `router.withEmulatedTools()` wraps its providers instead.
 
 ## Tool arguments
 
@@ -53,9 +56,11 @@ step uses it, named `<tool>_args` when it has no name. A `Tool.json` tool's
 JSON Schema is converted when it stays in the common subset (objects with
 `properties` and `required`, `string` with `enum` or `pattern`, `integer`,
 `number` with bounds, `boolean`, `array` with `items`); nested objects are
-named after their path. Otherwise the model writes the arguments as a JSON
-string, described with the raw schema, and text that is not a JSON object
-fails with `decodeFailed`. An empty schema means no arguments.
+named after their path. Otherwise, as for objects
+that take fields they do not name (`additionalProperties`), the model writes
+the arguments as a JSON string, described with the raw schema, and text that is
+not a JSON object fails with `decodeFailed`. An empty schema means no
+arguments.
 
 ## Constraints
 

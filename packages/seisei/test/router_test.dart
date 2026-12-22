@@ -11,7 +11,7 @@ final Set<ModelCapability> _cloud = {ModelCapability.structuredGeneration};
 
 void main() {
   test('falls back to the first capable provider', () async {
-    final router = SeiseiRouter([
+    const router = SeiseiRouter([
       FakeProvider(
         id: 'plain',
         capabilities: {ModelCapability.structuredGeneration},
@@ -42,7 +42,7 @@ void main() {
   });
 
   test('rejects cloud provider for on-device-only privacy policy', () async {
-    final router = SeiseiRouter([
+    const router = SeiseiRouter([
       FakeProvider(
         id: 'cloud',
         capabilities: {ModelCapability.structuredGeneration},
@@ -237,7 +237,7 @@ void main() {
   });
 
   test('should skip providers that cannot see images', () async {
-    final router = SeiseiRouter([
+    const router = SeiseiRouter([
       FakeProvider(
         id: 'text',
         capabilities: {ModelCapability.structuredGeneration},
@@ -292,6 +292,50 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('should report a failed attempt rather than a later skip', () async {
+    final router = SeiseiRouter([
+      ScriptedProvider(
+        id: 'cloud',
+        replies: const [
+          ScriptedReply.error(RateLimitedException('Slow down.')),
+        ],
+      ),
+      const FakeProvider(
+        id: 'offline',
+        available: false,
+        capabilities: {},
+        rawValue: null,
+      ),
+    ]);
+
+    await expectLater(
+      router.generate(_request(privacyPolicy: PrivacyPolicy.cloudAllowed)),
+      throwsSeiseiError(SeiseiErrorCode.rateLimited),
+    );
+  });
+
+  test('should reach the on-device providers of a nested router', () async {
+    final router = SeiseiRouter([
+      SeiseiRouter([
+        FakeProvider(
+          id: 'cloud',
+          capabilities: _cloud,
+          rawValue: const {'title': 'Cloud'},
+        ),
+        FakeProvider(
+          id: 'device',
+          capabilities: _onDevice,
+          rawValue: const {'title': 'Device'},
+        ),
+      ], allowCloudFallback: true),
+    ]);
+
+    final response = await router.generate(
+      _request(),
+    );
+    expect(response.providerId, 'device');
   });
 }
 

@@ -102,8 +102,13 @@ final class RetryPolicy {
     if (retryAfter != null) {
       return retryAfter > maxDelay ? null : retryAfter;
     }
-    final backoff = initialDelay * math.pow(2, attempt - 1);
-    final capped = backoff > maxDelay ? maxDelay : backoff;
+    // Compared as doubles, since the doubling overflows a Duration.
+    final backoff = initialDelay.inMicroseconds * math.pow(2.0, attempt - 1);
+    final capped = initialDelay == Duration.zero
+        ? Duration.zero
+        : backoff < maxDelay.inMicroseconds
+        ? Duration(microseconds: backoff.round())
+        : maxDelay;
     if (jitter == 0 || capped == Duration.zero) return capped;
     final draw = (random ?? _random.nextDouble)();
     return capped * (1 - jitter * draw);
@@ -196,7 +201,7 @@ final class RetryingProvider implements SeiseiProvider {
         try {
           hasFirst = await abort.guard(chunks.moveNext());
         } on SeiseiException catch (error) {
-          await chunks.cancel();
+          chunks.cancel().ignore();
           if (abort.isAborted) throw abort.exception;
           final delay = policy.delayAfterError(attempt, error);
           if (delay == null) rethrow;
@@ -206,11 +211,12 @@ final class RetryingProvider implements SeiseiProvider {
         try {
           if (!hasFirst) return;
           yield chunks.current;
-          while (await chunks.moveNext()) {
+          while (await abort.guard(chunks.moveNext())) {
             yield chunks.current;
           }
         } finally {
-          await chunks.cancel();
+          // Not awaited: a stalled provider may never finish.
+          chunks.cancel().ignore();
         }
         return;
       }

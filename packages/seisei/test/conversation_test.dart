@@ -199,4 +199,98 @@ void main() {
       throwsA(isA<DecodeException>().having((e) => e.path, 'path', '/role')),
     );
   });
+
+  test('should put the old answer back when a retry fails', () async {
+    final (chat, _) = _chat([
+      const ScriptedReply.value('One.'),
+      const ScriptedReply.error(
+        SeiseiException(SeiseiErrorCode.network, 'offline'),
+      ),
+      const ScriptedReply.value('Better.'),
+    ]);
+    await chat.send('First').result;
+
+    final retry = chat.retry();
+    expect(chat.history, isEmpty);
+    expect((chat.toJson()['body']! as Map)['messages'], hasLength(2));
+    await expectLater(retry.result, throwsA(isA<SeiseiException>()));
+    expect(chat.history, [_user('First'), _assistant('One.')]);
+    expect(chat.failed, isNull);
+
+    expect(await chat.retry().result, 'Better.');
+    expect(chat.history, [_user('First'), _assistant('Better.')]);
+  });
+
+  test('should retry a turn that was cancelled through its token', () async {
+    final (chat, _) = _chat([
+      const ScriptedReply.hang(),
+      const ScriptedReply.value('Hello.'),
+    ]);
+    final token = CancellationToken();
+    final run = chat.send('Hi', cancellation: token);
+    token.cancel();
+    await expectLater(run.result, throwsA(isA<SeiseiException>()));
+
+    expect(await chat.retry().result, 'Hello.');
+  });
+
+  test('should treat a turn of several messages as one', () async {
+    final (chat, provider) = _chat([
+      const ScriptedReply.value('One.'),
+      const ScriptedReply.value('Two.'),
+    ]);
+    await chat
+        .sendRequest(
+          GenerationRequest<String>.conversation(
+            messages: [_user('A'), _user('B')],
+            decode: GenerationRequest.decodeAsText,
+          ),
+        )
+        .result;
+    await chat.retry().result;
+
+    expect(provider.requests.last.messages, [_user('A'), _user('B')]);
+    expect(chat.history, [_user('A'), _user('B'), _assistant('Two.')]);
+    expect(chat.undo(), hasLength(3));
+    expect(chat.history, isEmpty);
+  });
+
+  test('should keep the type of an earlier turn after undo', () async {
+    final (chat, _) = _chat([
+      const ScriptedReply.value({'city': 'Pune'}),
+      const ScriptedReply.value('Ok.'),
+      const ScriptedReply.value({'city': 'Oslo'}),
+    ]);
+    await chat
+        .ask(
+          'Which city?',
+          schema: const ObjectSchema(required: {'city': StringSchema()}),
+          fromJson: (json) => json['city']! as String,
+        )
+        .result;
+    await chat.send('Thanks').result;
+    chat.undo();
+
+    expect(await chat.retry().result, 'Oslo');
+  });
+
+  test('should keep the images of a sent message when the app clears its '
+      'list', () async {
+    final provider = ScriptedProvider(
+      id: 'model',
+      replies: const [ScriptedReply.value('A cat.')],
+      capabilities: const {
+        ModelCapability.streaming,
+        ModelCapability.imageInput,
+      },
+    );
+    final chat = Conversation(SeiseiClient(provider: provider));
+    final attachments = [GenerationImage.bytes(_png)];
+    final run = chat.send('What is this?', images: attachments);
+    attachments.clear();
+    await run.result;
+
+    expect(provider.requests.single.messages.single.images, hasLength(1));
+    expect(chat.history.first.images, hasLength(1));
+  });
 }

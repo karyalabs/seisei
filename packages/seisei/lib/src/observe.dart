@@ -173,31 +173,35 @@ final class ObservedProvider implements SeiseiProvider {
     var providerId = id;
     GenerationUsage? usage;
     FinishReason? finishReason;
-    var ended = false;
+    var isDone = false;
+    var failed = false;
     try {
       await for (final chunk in inner.stream(request)) {
         providerId = chunk.providerId;
         usage = chunk.usage ?? usage;
         finishReason = chunk.finishReason ?? finishReason;
+        isDone = isDone || chunk.isDone;
         yield chunk;
       }
-      ended = true;
-      _emit(
-        ProviderRequestFinished(
-          requestId: requestId,
-          providerId: providerId,
-          streaming: true,
-          latency: watch.elapsed,
-          usage: usage,
-          finishReason: finishReason,
-        ),
-      );
+      isDone = true;
     } on Object catch (error) {
-      ended = true;
+      failed = true;
       _emit(_failed(requestId, true, watch, error));
       rethrow;
     } finally {
-      if (!ended) {
+      // A listener may stop at the done chunk; that request still finished.
+      if (!failed && isDone) {
+        _emit(
+          ProviderRequestFinished(
+            requestId: requestId,
+            providerId: providerId,
+            streaming: true,
+            latency: watch.elapsed,
+            usage: usage,
+            finishReason: finishReason,
+          ),
+        );
+      } else if (!failed) {
         _emit(
           _failed(
             requestId,

@@ -1,11 +1,10 @@
-import 'package:meta/meta.dart';
-
 /// A model or provider capability that can be checked before generation.
-@immutable
-final class ModelCapability {
-  /// Creates a capability identifier.
-  const ModelCapability(this.id);
-
+///
+/// Capabilities compare by their [id], and a provider may define its own.
+extension type const ModelCapability(
+  /// Stable identifier.
+  String id,
+) {
   /// Structured generation that returns machine-readable values.
   static const structuredGeneration = ModelCapability('structured_generation');
 
@@ -35,20 +34,6 @@ final class ModelCapability {
 
   /// `GenerationOptions.seed`.
   static const seed = ModelCapability('seed');
-
-  /// Stable identifier.
-  final String id;
-
-  @override
-  bool operator ==(Object other) {
-    return other is ModelCapability && other.id == id;
-  }
-
-  @override
-  int get hashCode => id.hashCode;
-
-  @override
-  String toString() => id;
 }
 
 /// Privacy policy attached to a generation request.

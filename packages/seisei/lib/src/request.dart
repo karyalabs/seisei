@@ -60,11 +60,15 @@ final class GenerationRequest<T> {
     this.options = const GenerationOptions(),
     Set<ModelCapability>? capabilities,
     this.privacyPolicy = PrivacyPolicy.onDevicePreferred,
-    this.tools = const [],
-    this.metadata = const {},
+    List<ToolDefinition> tools = const [],
+    Map<String, Object?> metadata = const {},
     this.timeout,
     this.cancellation,
-  }) : messages = List.unmodifiable(messages),
+  }) : messages = List.unmodifiable([
+         for (final message in messages) message.snapshot(),
+       ]),
+       tools = List.unmodifiable(tools),
+       metadata = Map.unmodifiable(metadata),
        capabilities = Set.unmodifiable(capabilities ?? const {}) {
     if (messages.isEmpty) {
       throw ArgumentError.value(messages, 'messages', 'Must not be empty.');
@@ -193,6 +197,9 @@ final class GenerationRequest<T> {
 
   /// Longest the whole request may take, including a stream. Past it the
   /// provider stops the request and fails with [SeiseiErrorCode.timeout].
+  ///
+  /// A `SeiseiRouter` gives each provider it tries the full time, and a `Run`
+  /// gives it to each generation.
   final Duration? timeout;
 
   /// Cancels the request. The provider stops it and fails with
@@ -240,8 +247,8 @@ final class GenerationRequest<T> {
   /// Returns a copy of this request with the given fields replaced.
   ///
   /// [prompt] replaces the text of the last user message and keeps its
-  /// images. Set [clearSchema] or [clearInstructions] to remove those
-  /// fields.
+  /// images. Set [clearSchema], [clearInstructions], [clearTimeout] or
+  /// [clearCancellation] to remove those fields.
   GenerationRequest<T> copyWith({
     String? prompt,
     List<GenerationMessage>? messages,
@@ -256,7 +263,9 @@ final class GenerationRequest<T> {
     Map<String, Object?>? metadata,
     GenerationDecoder<T>? decode,
     Duration? timeout,
+    bool clearTimeout = false,
     CancellationToken? cancellation,
+    bool clearCancellation = false,
   }) {
     var nextMessages = messages ?? this.messages;
     if (prompt != null) {
@@ -284,8 +293,10 @@ final class GenerationRequest<T> {
       privacyPolicy: privacyPolicy ?? this.privacyPolicy,
       tools: tools ?? this.tools,
       metadata: metadata ?? this.metadata,
-      timeout: timeout ?? this.timeout,
-      cancellation: cancellation ?? this.cancellation,
+      timeout: clearTimeout ? null : timeout ?? this.timeout,
+      cancellation: clearCancellation
+          ? null
+          : cancellation ?? this.cancellation,
     );
   }
 

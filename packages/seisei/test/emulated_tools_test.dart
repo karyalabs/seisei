@@ -177,4 +177,53 @@ void main() {
       expect(inner.requests.single.schema, isNull);
     },
   );
+
+  test('should carry the images of every turn', () {
+    final cat = GenerationImage.url(Uri.parse('https://pics.test/cat.png'));
+    final dog = GenerationImage.url(Uri.parse('https://pics.test/dog.png'));
+
+    final flat = EmulatedTools.flattenConversation([
+      GenerationMessage.user('This is Tom.', images: [cat]),
+      const GenerationMessage.assistant(text: 'Hi Tom.'),
+      GenerationMessage.user('And this?', images: [dog]),
+    ]).single;
+
+    expect(flat.images, [cat, dog]);
+    expect(flat.text, contains('This is Tom. [image 1]'));
+    expect(flat.text, contains('And this? [image 2]'));
+  });
+
+  test('should ask for JSON text when a tool takes any fields', () async {
+    final received = <Map<String, Object?>>[];
+    final inner = _onDevice(const [
+      ScriptedReply.value({
+        'step': {'action': 'log', 'arguments': '{"level": "info"}'},
+      }),
+      ScriptedReply.value({
+        'step': {'action': 'answer', 'answer': 'Logged.'},
+      }),
+    ]);
+    // The router comes back with its providers wrapped, not itself.
+    final router = SeiseiRouter([inner]).withEmulatedTools();
+    final run = SeiseiClient(provider: router).run(
+      GenerationRequest.text(
+        'Log it.',
+        privacyPolicy: PrivacyPolicy.cloudAllowed,
+      ),
+      tools: [
+        Tool.json(
+          name: 'log',
+          description: 'Logs fields.',
+          parameters: const {'type': 'object', 'additionalProperties': true},
+          effect: Effect.read,
+          handler: received.add,
+        ),
+      ],
+    );
+
+    expect(await run.result, 'Logged.');
+    expect(received, [
+      {'level': 'info'},
+    ]);
+  });
 }

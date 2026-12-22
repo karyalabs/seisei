@@ -52,7 +52,7 @@ Since `0.3.0-dev.0` the request is provider-neutral (see
 | `messages` | `messages`; assistant tool calls become `tool_calls`, tool results become `tool` messages |
 | `schema` | `response_format` (`json_schema`) |
 | `options.temperature` | `temperature` |
-| `options.maxOutputTokens` | `max_completion_tokens` on `api.openai.com` and `*.openai.azure.com`, `max_tokens` elsewhere |
+| `options.maxOutputTokens` | `max_completion_tokens` on `api.openai.com` and Azure's `/openai/v1`, `max_tokens` elsewhere, or `outputLimitField` |
 | `options.stopSequences` | `stop` |
 | `options.seed` | `seed` |
 | `tools` | `tools` (function tools) |

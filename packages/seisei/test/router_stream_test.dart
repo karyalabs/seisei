@@ -37,7 +37,7 @@ void main() {
     });
 
     test('should report the union of available capabilities', () async {
-      final router = SeiseiRouter([
+      const router = SeiseiRouter([
         FakeProvider(
           id: 'device',
           capabilities: {
@@ -69,7 +69,7 @@ void main() {
     });
 
     test('should report on-device only when every provider is', () async {
-      final router = SeiseiRouter([
+      const router = SeiseiRouter([
         FakeProvider(
           id: 'device',
           capabilities: {ModelCapability.onDeviceInference},

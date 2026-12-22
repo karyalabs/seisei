@@ -141,23 +141,26 @@ final class SeiseiRouter implements SeiseiProvider {
 
   /// Generates using the first provider that satisfies the request.
   ///
-  /// Throws the last provider's [SeiseiException] when no provider can serve
-  /// the request.
+  /// When none can, throws the [SeiseiException] of the last provider that
+  /// tried, or else the reason the last one was skipped.
   @override
   Future<GenerationResponse<T>> generate<T>(
     GenerationRequest<T> request,
   ) async {
-    SeiseiException? lastFailure;
+    SeiseiException? failure;
+    SeiseiException? rejection;
 
     for (final provider in providers) {
       final _Route<T> route;
       try {
         route = await _route(provider, request);
       } on SeiseiException catch (error) {
-        lastFailure = error;
+        rejection = error;
         onDecision?.call(_rejected(provider, error));
         continue;
       }
+      // The provider was asked whether it is available in the meantime.
+      if (request.cancellation?.isCancelled ?? false) throw _cancelled;
 
       try {
         final response = await provider.generate(route.request);
@@ -170,13 +173,13 @@ final class SeiseiRouter implements SeiseiProvider {
         );
         return response;
       } on SeiseiException catch (error) {
-        lastFailure = error;
+        failure = error;
         onDecision?.call(_failed(provider, error));
         if (_stopsRouting(error)) rethrow;
       }
     }
 
-    throw lastFailure ?? _noProviders;
+    throw failure ?? rejection ?? _noProviders;
   }
 
   /// Streams from the first provider that satisfies the request.
@@ -186,7 +189,8 @@ final class SeiseiRouter implements SeiseiProvider {
   /// router stays with that provider and passes any later error on.
   @override
   Stream<GenerationChunk<T>> stream<T>(GenerationRequest<T> request) async* {
-    SeiseiException? lastFailure;
+    SeiseiException? failure;
+    SeiseiException? rejection;
 
     for (final provider in providers) {
       final _Route<T> route;
@@ -197,17 +201,19 @@ final class SeiseiRouter implements SeiseiProvider {
           additional: {ModelCapability.streaming},
         );
       } on SeiseiException catch (error) {
-        lastFailure = error;
+        rejection = error;
         onDecision?.call(_rejected(provider, error));
         continue;
       }
+      // The provider was asked whether it is available in the meantime.
+      if (request.cancellation?.isCancelled ?? false) throw _cancelled;
 
       final StreamIterator<GenerationChunk<T>> chunks;
       final bool hasFirst;
       try {
         chunks = StreamIterator(provider.stream(route.request));
       } on SeiseiException catch (error) {
-        lastFailure = error;
+        failure = error;
         onDecision?.call(_failed(provider, error));
         if (_stopsRouting(error)) rethrow;
         continue;
@@ -215,8 +221,8 @@ final class SeiseiRouter implements SeiseiProvider {
       try {
         hasFirst = await chunks.moveNext();
       } on SeiseiException catch (error) {
-        await chunks.cancel();
-        lastFailure = error;
+        chunks.cancel().ignore();
+        failure = error;
         onDecision?.call(_failed(provider, error));
         if (_stopsRouting(error)) rethrow;
         continue;
@@ -236,13 +242,18 @@ final class SeiseiRouter implements SeiseiProvider {
           yield chunks.current;
         }
       } finally {
-        await chunks.cancel();
+        chunks.cancel().ignore();
       }
       return;
     }
 
-    throw lastFailure ?? _noProviders;
+    throw failure ?? rejection ?? _noProviders;
   }
+
+  static const _cancelled = SeiseiException(
+    SeiseiErrorCode.cancelled,
+    'The request was cancelled.',
+  );
 
   static const _noProviders = SeiseiException(
     SeiseiErrorCode.providerUnavailable,
@@ -327,6 +338,16 @@ final class SeiseiRouter implements SeiseiProvider {
     );
     if (onDevice) {
       return _Route(request, 'Provider runs on device.');
+    }
+
+    if (provider is SeiseiRouter &&
+        request.privacyPolicy != PrivacyPolicy.cloudAllowed &&
+        !(allowCloudFallback &&
+            request.privacyPolicy == PrivacyPolicy.onDevicePreferred)) {
+      return _Route(
+        request.copyWith(privacyPolicy: PrivacyPolicy.onDeviceOnly),
+        'The nested router only uses its on-device providers.',
+      );
     }
 
     switch (request.privacyPolicy) {

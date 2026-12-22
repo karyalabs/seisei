@@ -27,6 +27,48 @@ final class CancellationToken {
   }
 }
 
+/// Listens to the stream [start] returns, and cancels the token it was given
+/// when the listener cancels.
+///
+/// An `async*` stream only notices a cancelled subscription at its next
+/// event, so a request to a silent model would keep running. The token stops
+/// it at once. It also fires when [outer] does.
+Stream<T> cancellableStream<T>(
+  CancellationToken? outer,
+  Stream<T> Function(CancellationToken cancellation) start,
+) {
+  late final StreamController<T> controller;
+  late final StreamSubscription<T> subscription;
+  final cancellation = CancellationToken();
+  var isDone = false;
+  controller = StreamController<T>(
+    sync: true,
+    onListen: () {
+      if (outer != null) {
+        if (outer.isCancelled) cancellation.cancel();
+        unawaited(outer.whenCancelled.then((_) => cancellation.cancel()));
+      }
+      subscription = start(cancellation).listen(
+        controller.add,
+        onError: controller.addError,
+        onDone: () {
+          isDone = true;
+          controller.close().ignore();
+        },
+      );
+    },
+    onPause: () => subscription.pause(),
+    onResume: () => subscription.resume(),
+    onCancel: () {
+      if (isDone) return;
+      cancellation.cancel();
+      // Not awaited: it completes only once the provider reacts.
+      subscription.cancel().ignore();
+    },
+  );
+  return controller.stream;
+}
+
 /// One abort signal for a request's `timeout` and `cancellation`, for
 /// provider implementations.
 ///

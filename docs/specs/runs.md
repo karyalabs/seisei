@@ -15,16 +15,20 @@ call mid-run, stop it, or replay it in a test, and tools were untyped maps.
   `RunFailed`. `run.result` is the decoded answer.
 - Each generation streams through `SeiseiProvider.stream`. Text arrives as
   `TextDelta`, structured output as `OutputPatch` (kiso value patch ops),
-  and every generation ends with `StepFinished` carrying its tool calls or its raw JSON
-  output.
+  and every generation ends with `StepFinished` carrying its tool calls or
+  its raw JSON output, the finish reason and the token usage. A finish reason
+  of `length` on an answer means it was cut off; tool calls in such a reply
+  are not run, and the run fails with `truncated`.
 - For each tool call: `ToolRequested`, then `ApprovalNeeded` and
   `ApprovalDecided` when the policy asks or denies, then `ToolFinished` with
   the result the model sees. Unknown tools, invalid arguments, denied calls
   and anything a handler throws, `Error`s included, become error results so
   the model can recover and a run never hangs on a tool.
 - `run.cancel()` fails the run with `cancelled` and releases any waiting
-  approval as denied. Cancelling the request's own `CancellationToken` does
-  the same.
+  approval. No tool starts after it. A handler that is already running keeps
+  going, but the run does not wait for it. Cancelling the request's own
+  `CancellationToken` does the same.
+- `run.decide` returns `false` when the call is no longer waiting.
 - Passing `maxSteps` generations while still calling tools fails with
   `toolStepLimitExceeded`. A failure that is not a `SeiseiException`, such as
   a bug in a provider, ends the run with `unknown` and the error as `source`.

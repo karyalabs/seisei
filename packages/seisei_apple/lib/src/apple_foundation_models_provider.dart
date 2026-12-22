@@ -36,7 +36,7 @@ final class AppleFoundationModelsProvider implements SeiseiProvider {
       return ProviderAvailability.unavailable(_unavailableReason(afm));
     }
 
-    return ProviderAvailability.available(
+    return const ProviderAvailability.available(
       capabilities: {
         ModelCapability.structuredGeneration,
         ModelCapability.streaming,

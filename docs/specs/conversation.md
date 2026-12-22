@@ -17,10 +17,12 @@ maxSteps:, maxMessages:, options:, privacyPolicy:)` in `package:seisei`
 
 - `send(text, images:)` returns a `Run<String>`;
   `ask<T>(text, schema:, fromJson:, images:)` a typed `Run<T>`;
-  `sendRequest(request)` sends any `GenerationRequest`, whose `messages` are
+  `sendRequest(request, tools:)` sends any `GenerationRequest`, whose `messages` are
   the new turn (for per-turn options or metadata). The request gets the
-  conversation's `instructions` when it has none, and the conversation's
-  tools are added to the run.
+  conversation's `instructions` when it has none, and the turn may call the
+  conversation's tools as well as its own `tools`.
+- `timeout` applies to each generation of a turn started with `send` or
+  `ask`.
 - `privacyPolicy` (default `onDevicePreferred`) applies to `send` and `ask`.
   `sendRequest` keeps the request's own policy. Without a router that allows
   cloud fallback, a chat with a cloud provider needs `cloudAllowed`.
@@ -49,8 +51,11 @@ So the next request carries exactly what the model saw.
 A run that fails or is cancelled changes nothing in `history`. Its turn is
 kept in `failed` until the next turn starts, `undo()` or `clear()`.
 
-- `retry()` sends the `failed` turn again; with none, it drops the last
-  turn in `history` and sends its user messages again. A turn sent in this
+- `retry()` sends the `failed` turn again; with none, it takes the last turn
+  out of `history` and sends its user messages again. The new answer replaces
+  the old one, or the old turn comes back when the run fails; `toJson()`
+  keeps the old turn meanwhile. The original `CancellationToken` is not
+  reused, so a cancelled turn can be retried. A turn sent in this
   session keeps its request (and result type); a turn restored from JSON is
   sent again as text.
 - `undo()` drops the `failed` turn, or else the last turn in `history`, and
