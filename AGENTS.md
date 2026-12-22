@@ -8,7 +8,7 @@ Seisei is a Dart pub workspace (root `pubspec.yaml`) of Dart and Flutter
 packages for typed AI contracts in Flutter apps:
 
 - `packages/seisei`: core API, `SeiseiClient`, provider contracts, tools,
-  runs, provider routing (pure Dart). Schemas, value patches, envelopes and
+  runs, conversations, provider routing (pure Dart). Schemas, value patches, envelopes and
   `DecodeException` come from the shared `kiso` package, which
   `package:seisei/seisei.dart` re-exports
 - `packages/seisei_test`: deterministic fakes and test utilities (pure Dart)

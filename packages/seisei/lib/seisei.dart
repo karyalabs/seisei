@@ -34,6 +34,7 @@ export 'package:kiso/kiso.dart'
 export 'src/cancellation.dart';
 export 'src/capability.dart';
 export 'src/client.dart';
+export 'src/conversation.dart';
 export 'src/emulated_tools.dart';
 export 'src/error.dart';
 export 'src/message.dart';

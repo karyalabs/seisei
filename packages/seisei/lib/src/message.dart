@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:kiso/kiso.dart';
 import 'package:meta/meta.dart';
 import 'package:seisei/src/capability.dart';
 import 'package:seisei/src/tool.dart';
@@ -96,7 +97,38 @@ final class GenerationImage {
     return GenerationImage._(url: url);
   }
 
+  /// Decodes an image written by [toJson].
+  ///
+  /// Throws a [DecodeException] for anything [toJson] would not write, such
+  /// as invalid base64 or a type that disagrees with the bytes.
+  factory GenerationImage.fromJson(Map<String, Object?> json) {
+    final isUrl = json.containsKey('url');
+    (isUrl ? _urlSchema : _bytesSchema).check(json);
+    final path = isUrl ? '/url' : '/data';
+    try {
+      return isUrl
+          ? GenerationImage.url(Uri.parse(json['url']! as String))
+          : GenerationImage.bytes(
+              base64Decode(json['data']! as String),
+              mimeType: json['mimeType']! as String,
+            );
+    } on FormatException catch (error) {
+      throw DecodeException(error.message, path: path, source: json);
+      // The constructors validate the image; from stored JSON a bad one is
+      // bad data, not a programming mistake.
+      // ignore: avoid_catching_errors
+    } on ArgumentError catch (error) {
+      throw DecodeException('${error.message}', path: path, source: json);
+    }
+  }
+
   const GenerationImage._({this.bytes, this.mimeType, this.url});
+
+  static const _urlSchema = ObjectSchema(required: {'url': StringSchema()});
+
+  static const _bytesSchema = ObjectSchema(
+    required: {'mimeType': StringSchema(), 'data': StringSchema()},
+  );
 
   /// Image types every image-capable provider accepts.
   static const Set<String> supportedMimeTypes = {
@@ -159,6 +191,11 @@ final class GenerationImage {
     null => url.toString(),
   };
 
+  /// This image as JSON: `url`, or `mimeType` with base64 `data`.
+  Map<String, Object?> toJson() => url != null
+      ? {'url': '$url'}
+      : {'mimeType': mimeType, 'data': base64Data};
+
   @override
   bool operator ==(Object other) {
     return other is GenerationImage &&
@@ -215,6 +252,84 @@ final class GenerationMessage {
       images = const [],
       toolCalls = const [];
 
+  /// Decodes a message written by [toJson].
+  ///
+  /// Decoding is strict: an unknown `role`, a missing or mistyped field, or
+  /// a field the role does not take throws a [DecodeException] with a JSON
+  /// Pointer into [json].
+  factory GenerationMessage.fromJson(Map<String, Object?> json) {
+    final role = json['role'];
+    switch (role) {
+      case 'system':
+        _systemSchema.check(json);
+        return GenerationMessage.system(json['text']! as String);
+      case 'user':
+        _userSchema.check(json);
+        final images = (json['images'] as List<Object?>?) ?? const [];
+        return GenerationMessage.user(
+          json['text']! as String,
+          images: [
+            for (var i = 0; i < images.length; i++)
+              _under(
+                '/images/$i',
+                () => GenerationImage.fromJson((images[i]! as Map).cast()),
+              ),
+          ],
+        );
+      case 'assistant':
+        _assistantSchema.check(json);
+        final calls = (json['toolCalls'] as List<Object?>?) ?? const [];
+        return GenerationMessage.assistant(
+          text: json['text'] as String?,
+          toolCalls: [
+            for (var i = 0; i < calls.length; i++)
+              _under(
+                '/toolCalls/$i',
+                () => ToolCall.fromJson((calls[i]! as Map).cast()),
+              ),
+          ],
+        );
+      case 'tool':
+        _toolSchema.check(json);
+        return GenerationMessage.toolResult(
+          _under(
+            '/result',
+            () => ToolResult.fromJson((json['result']! as Map).cast()),
+          ),
+        );
+      default:
+        throw DecodeException(
+          'Unknown message role "$role".',
+          path: '/role',
+          source: json,
+        );
+    }
+  }
+
+  static const _systemSchema = ObjectSchema(
+    required: {'role': StringSchema(), 'text': StringSchema()},
+  );
+
+  static const _userSchema = ObjectSchema(
+    required: {'role': StringSchema(), 'text': StringSchema()},
+    optional: {'images': ListSchema(ObjectSchema(allowUnknown: true))},
+  );
+
+  static const _assistantSchema = ObjectSchema(
+    required: {'role': StringSchema()},
+    optional: {
+      'text': StringSchema(),
+      'toolCalls': ListSchema(ObjectSchema(allowUnknown: true)),
+    },
+  );
+
+  static const _toolSchema = ObjectSchema(
+    required: {
+      'role': StringSchema(),
+      'result': ObjectSchema(allowUnknown: true),
+    },
+  );
+
   /// Who wrote this message.
   final GenerationRole role;
 
@@ -230,6 +345,20 @@ final class GenerationMessage {
 
   /// The tool result carried by a [GenerationRole.tool] message.
   final ToolResult? toolResult;
+
+  /// This message as JSON: a `role` (`system`, `user`, `assistant` or
+  /// `tool`) and the fields that role uses (`text`, `images`, `toolCalls`,
+  /// `result`).
+  /// Absent fields are left out.
+  Map<String, Object?> toJson() => {
+    'role': role.name,
+    'text': ?text,
+    if (images.isNotEmpty)
+      'images': [for (final image in images) image.toJson()],
+    if (toolCalls.isNotEmpty)
+      'toolCalls': [for (final call in toolCalls) call.toJson()],
+    if (toolResult case final result?) 'result': result.toJson(),
+  };
 
   @override
   bool operator ==(Object other) {
@@ -310,6 +439,15 @@ final class GenerationOptions {
     Object.hashAll(stopSequences),
     seed,
   );
+}
+
+/// Runs [decode], putting [path] in front of any [DecodeException] path.
+T _under<T>(String path, T Function() decode) {
+  try {
+    return decode();
+  } on DecodeException catch (error) {
+    throw error.under(path);
+  }
 }
 
 bool _listEquals<T>(List<T> a, List<T> b) {
