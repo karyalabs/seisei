@@ -246,6 +246,16 @@ final answer = await run.result;
 Tool names must be 1 to 64 letters, digits, `_` or `-`. `Tool` throws an
 `ArgumentError` for any other name.
 
+`seisei_kata` needs a kata with `KataIntent.schemas`. The code that calls
+`session.tools()` stays the same, but what the model sends and gets back
+changed, which matters for scripted replies and saved run logs:
+
+| `kata_apply` | Old | New |
+| --- | --- | --- |
+| input | `intent`, one open object | `intents`, a list with exact fields per type |
+| `selection.update` | `values` maps IDs to flags | `values` lists `{id, selected}` |
+| `stale` result | `grants`, every grant | `grant`, the one asked for |
+
 ### Schemas and streaming
 
 If you still use `ObjectField` or `StructuredPatch`, follow
