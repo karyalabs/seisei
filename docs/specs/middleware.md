@@ -45,7 +45,7 @@ included), `initialDelay` (500 ms, doubling per attempt), `maxDelay` (20 s),
 ## RetryingProvider
 
 - `generate` retries a `SeiseiException` that `retries` accepts, waiting
-  `delayAfterError` in between, which reads `RateLimitedException.retryAfter`.
+  `delayAfterError` in between, which reads the error's `retryAfter`.
 - `stream` retries only until the first chunk, the same rule as
   `SeiseiRouter`; a failure after that reaches the listener.
 - The request's `timeout` and `cancellation` cover every attempt and wait.
@@ -64,8 +64,8 @@ request was streamed.
   provider that served the request. For a stream, usage and finish reason
   come from the last chunk that carried them.
 - `ProviderRequestFailed` carries the `SeiseiException` (other errors are
-  wrapped as `providerUnavailable` for the event and rethrown unchanged). A
-  listener that cancels a stream is reported as `cancelled`.
+  wrapped as `unknown` for the event and rethrown unchanged). A listener that
+  cancels a stream is reported as `cancelled`.
 - The callback runs synchronously. An error it throws goes to the current
   zone and never fails the request.
 
@@ -73,7 +73,9 @@ request was streamed.
 
 `record(event)` adds finished and failed requests to `UsageTotals`
 (`requests`, `failures`, `inputTokens`, `outputTokens`) under the event's
-provider id; start events are ignored and missing usage counts as zero.
+provider id; start events are ignored and missing usage counts as zero. A
+failed request counts as zero too, even when the provider billed for a reply
+that did not decode.
 `snapshot()` returns an unmodifiable copy, `total` the sum over providers,
 and `reset()` clears them. There are no pricing tables.
 

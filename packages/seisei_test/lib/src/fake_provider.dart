@@ -2,6 +2,11 @@ import 'package:seisei/provider.dart';
 import 'package:seisei/seisei.dart';
 
 /// Deterministic fake provider for tests and examples.
+///
+/// It refuses a request a real provider would refuse: while it is not
+/// [available], when a capability is missing from [capabilities], and,
+/// unless they include [ModelCapability.onDeviceInference], when the
+/// request's privacy policy keeps it on the device.
 final class FakeProvider implements SeiseiProvider {
   /// Creates a fake provider.
   const FakeProvider({
@@ -44,7 +49,7 @@ final class FakeProvider implements SeiseiProvider {
   Future<GenerationResponse<T>> generate<T>(
     GenerationRequest<T> request,
   ) async {
-    _checkCapabilities(request);
+    await checkCanServe(request);
 
     return GenerationResponse<T>(
       value: request.decodeValue(rawValue),
@@ -55,7 +60,7 @@ final class FakeProvider implements SeiseiProvider {
 
   @override
   Stream<GenerationChunk<T>> stream<T>(GenerationRequest<T> request) async* {
-    _checkCapabilities(request);
+    await checkCanServe(request, streaming: true);
 
     for (final delta in streamDeltas) {
       yield GenerationChunk<T>(providerId: id, delta: delta, rawValue: delta);
@@ -75,15 +80,5 @@ final class FakeProvider implements SeiseiProvider {
       rawValue: rawValue,
       isDone: true,
     );
-  }
-
-  void _checkCapabilities<T>(GenerationRequest<T> request) {
-    final unsupported = request.requiredCapabilities.difference(capabilities);
-    if (unsupported.isNotEmpty) {
-      throw UnsupportedCapabilityException(
-        providerId: id,
-        unsupportedCapabilities: unsupported,
-      );
-    }
   }
 }

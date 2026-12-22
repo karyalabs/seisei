@@ -1,5 +1,8 @@
 ## Unreleased
 
+- When a server puts the HTTP status in the error's `code`, as llama.cpp does,
+  its `type` is read instead, so a prompt that is too long for llama.cpp is
+  `contextLengthExceeded`.
 - A request a safety policy stopped, such as `cyber_policy` or Azure's
   `content_filter`, fails with `refused`. Image and account errors inside a
   stream are no longer reported as retryable.

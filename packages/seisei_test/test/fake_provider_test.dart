@@ -9,6 +9,7 @@ void main() {
       capabilities: {
         ModelCapability.structuredGeneration,
         ModelCapability.streaming,
+        ModelCapability.onDeviceInference,
       },
       rawValue: 'hello',
       available: available,

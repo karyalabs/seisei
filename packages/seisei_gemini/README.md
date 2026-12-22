@@ -8,9 +8,7 @@ on-device Gemini Nano provider in `seisei_android`.
 
 ## Getting started
 
-```sh
-dart pub add seisei:^0.3.0-dev.0 seisei_gemini:^0.3.0-dev.0
-```
+[Add `seisei` and `seisei_gemini` from git](../../README.md#install-from-git).
 
 <!-- readme-snippet: check -->
 ```dart
@@ -75,12 +73,13 @@ requests, and tool calls on the final chunk.
   `GeminiProvider.fallbackThoughtSignature`, the value Google documents for
   history it did not produce. When the API gives a call no id, the provider
   makes one up and never sends it back.
-- **Errors.** HTTP 401 and 403 and invalid keys are `unauthorized`, 429 is a
-  `RateLimitedException` with `retryAfter` from the `RetryInfo` detail and
-  `isQuota` for a per-day quota or used-up credit (402), a prompt over the token limit is
-  `contextLengthExceeded`, other rejected requests are `invalidRequest`, no or
-  a lost connection is `network`, safety finish reasons and blocked prompts
-  are `refused`, a structured reply, tool call or empty reply cut off by
-  `MAX_TOKENS` is `truncated`, a malformed one is `decodeFailed`, and a
-  failing API or a reply with nothing in it is `providerUnavailable`. `retry:` retries `network`,
-  `timeout`, `rateLimited` (not a used-up quota) and `providerUnavailable`.
+- **Errors.** HTTP 401 and 403 and missing or invalid keys are `unauthorized`,
+  429 is a `RateLimitedException` with `retryAfter` from the `RetryInfo` detail
+  and `isQuota` for a per-day quota or used-up credit (402), a prompt over the
+  token limit is `contextLengthExceeded`, other rejected requests are
+  `invalidRequest`, no or a lost connection is `network`, safety finish reasons
+  and blocked prompts are `refused`, a structured reply, tool call or empty
+  reply cut off by `MAX_TOKENS` is `truncated`, a malformed one is
+  `decodeFailed`, and a failing API or a reply with nothing in it is
+  `providerUnavailable`. `retry:` retries `network`, `timeout`, `rateLimited`
+  (not a used-up quota) and `providerUnavailable`.

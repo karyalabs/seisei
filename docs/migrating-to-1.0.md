@@ -9,6 +9,7 @@ This guide covers two starting points:
 
 The 1.0 API is on the `rebuild` branch as `0.3.0-dev.0` and has no pub.dev
 release yet. It needs Dart 3.14 and Flutter 3.50.
+[Install from git](../README.md#install-from-git) has a `pubspec.yaml` to copy.
 
 ## From 0.1.0-dev.2
 
@@ -23,6 +24,7 @@ Every package now shares one version.
 | `seisei_flutter_intents` | `seisei_intents_flutter`, with the contracts in `seisei_intents` |
 | `seisei_apple` | `seisei_apple` (pure Dart) and `seisei_apple_flutter` (the plugin and `MethodChannelAppleFoundationModelsBackend`) |
 | `seisei_ui`, `seisei_tagflow` (`SeiseiBlock`, `SeiseiTagflowAdapter`) | `seisei_tagflow` (`TagflowOutput`, `markdownDocument()`) and `tagflow_flutter` to render. A new API, not a rename |
+| `seisei_flutter` on `main` (`SeiseiNativeBlocks`), never published | `seisei_tagflow`. Its [README](../packages/discontinued/seisei_flutter/README.md) maps each class |
 
 Native hosts for App Intents import the Swift module `seisei_intents_flutter`
 instead of `seisei_flutter_intents`. The Swift class names and all channel
@@ -124,8 +126,9 @@ Behaviour that changed:
 ### Tools
 
 `ToolDefinition` and `ToolCall` are still there for providers. In an app,
-declare typed `Tool`s and let `SeiseiClient.run` do the loop. See
-[specs/runs.md](specs/runs.md).
+declare typed `Tool`s and let `SeiseiClient.run` do the loop. If you have a
+`parameters` map of raw JSON Schema, keep it with `Tool.json`, whose handler gets
+the arguments unchecked. See [specs/runs.md](specs/runs.md).
 
 ### Streaming
 
@@ -163,6 +166,18 @@ without a router accepts only `PrivacyPolicy.cloudAllowed`.
 | `DecodeException` | kiso's type of the same name, thrown only for malformed wire data and saved logs |
 | `SeiseiErrorCode.toolRejected` | gone; a denied call goes back to the model as an error result |
 | `const PrivacyPolicyRejectedException(...)` | the same without `const` |
+
+Look for `on DecodeException` in your code. It still compiles, but it no longer
+catches a bad reply:
+
+```dart
+// Before
+} on DecodeException catch (error) {
+
+// After
+} on SeiseiException catch (error) {
+  if (error.code == SeiseiErrorCode.decodeFailed) {
+```
 
 There are many more codes. See [Error codes](#error-codes).
 
@@ -219,6 +234,9 @@ final run = client.run(
       handler: weatherFor,
     ),
   ],
+  // `approve` was asked about every tool. By default a run asks only before
+  // tools that write or leave the device.
+  approval: ApprovalPolicy.askFor(Effect.values.toSet()),
 );
 await for (final event in run.events) {
   if (event case ApprovalNeeded(:final call)) {
@@ -232,6 +250,10 @@ await for (final event in run.events) {
 }
 final answer = await run.result;
 ```
+
+Leave out `approval:` if reads need no question. A denied call no longer throws:
+the model is told and carries on, so the run still ends with an answer. Call
+`run.cancel()` to stop instead.
 
 | Old | New |
 | --- | --- |
@@ -247,7 +269,9 @@ Tool names must be 1 to 64 letters, digits, `_` or `-`. `Tool` throws an
 `ArgumentError` for any other name.
 
 `run.decide` returns whether the call was still waiting instead of throwing a
-`StateError`, since a run can be cancelled while the user decides. A request
+`StateError`, since a run can be cancelled while the user decides.
+`run.pendingApprovals` is the list of waiting `ToolCall`s, not their ids, and a
+call with invalid arguments goes back to the model without asking. A request
 passed to `run` may not declare `tools` of its own; pass `Tool`s with handlers,
 to `run` or to `Conversation.sendRequest`.
 
@@ -292,7 +316,8 @@ model is not ready or its service is failing.
 | A run failed with an error that is not a `SeiseiException` | `providerUnavailable` | `unknown` |
 | Gemini Nano is busy | `providerUnavailable` | `rateLimited` |
 | Gemini Nano battery quota, OpenAI credit, ChatGPT plan share used up | `providerUnavailable` or `rateLimited` | `rateLimited` with `isQuota` |
-
+| No API key for Anthropic or Gemini | `providerUnavailable` | `unauthorized` |
+| A content filter left no text | an empty answer | `refused` |
 | Output limit reached before any text, or while calling tools | an empty answer, or a call with missing arguments | `truncated` |
 
 An exhaustive `switch` over `SeiseiErrorCode` needs the new cases. If you only
@@ -317,6 +342,7 @@ final canRetry = error.isRetryable;
 | --- | --- |
 | `OpenAiRetryPolicy`, `AnthropicRetryPolicy`, `GeminiRetryPolicy` | `RetryPolicy` |
 | exact backoff | up to 20 percent shorter at random; pass `jitter: 0` for the old timing |
+| `Retry-After` read on a rate limit only | on every error that is retried |
 | HTTP providers decide by status | every provider decides by `SeiseiErrorCode`, so `retryOn` applies |
 
 ### Provider options
@@ -354,6 +380,8 @@ final chat = Conversation(client, privacyPolicy: PrivacyPolicy.cloudAllowed);
 `Conversation.retry()` on a finished turn keeps the old answer until the new
 one arrives, and puts it back when the run fails. `failed` stays `null` then.
 
+Starting a turn after `Conversation.close()` throws a `StateError`.
+
 ### Writing a provider
 
 `GenerationAbort` is no longer in `seisei.dart`:
@@ -378,3 +406,9 @@ works. HTTP providers can build on
 `FakeProvider` and `ScriptedProvider` check a scripted value against the
 request's `schema`. A test whose fake reply does not match now fails with
 `decodeFailed`; fix the reply, or drop the schema from the request.
+
+They also refuse what a real provider refuses. `ScriptedProvider` is an on-device
+model by default. When you pass `capabilities`, include
+`ModelCapability.onDeviceInference`, or the fake counts as a cloud provider and
+needs a request with `PrivacyPolicy.cloudAllowed`. `FakeProvider.stream` needs
+`ModelCapability.streaming`.

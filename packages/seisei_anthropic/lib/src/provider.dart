@@ -143,17 +143,26 @@ final class AnthropicProvider implements SeiseiProvider {
       );
     }
     if (_apiKey.isEmpty) {
-      return const ProviderAvailability.unavailable(
-        'No API key is configured for the Anthropic provider.',
-      );
+      return const ProviderAvailability.unavailable(_noApiKey);
     }
     return ProviderAvailability.available(capabilities: capabilities);
+  }
+
+  static const _noApiKey =
+      'No API key is configured for the Anthropic provider.';
+
+  /// A missing key needs the user, so it is not reported as an outage.
+  void _checkApiKey() {
+    if (_apiKey.isEmpty) {
+      throw const SeiseiException(SeiseiErrorCode.unauthorized, _noApiKey);
+    }
   }
 
   @override
   Future<GenerationResponse<T>> generate<T>(
     GenerationRequest<T> request,
   ) async {
+    _checkApiKey();
     await checkCanServe(request);
     final prompt = _prompt(request);
     final abort = GenerationAbort(
@@ -199,6 +208,7 @@ final class AnthropicProvider implements SeiseiProvider {
 
   @override
   Stream<GenerationChunk<T>> stream<T>(GenerationRequest<T> request) async* {
+    _checkApiKey();
     await checkCanServe(request, streaming: true);
     final abort = GenerationAbort(
       timeout: request.timeout,
@@ -510,18 +520,12 @@ final class AnthropicProvider implements SeiseiProvider {
       stopReasonMetadataKey: ?message.stopReason,
       if (message.usage.isNotEmpty) usageMetadataKey: message.usage,
     };
-    final usage = message.usage.isEmpty
-        ? null
-        : GenerationUsage(
-            inputTokens: (message.usage['input_tokens'] as num?)?.toInt(),
-            outputTokens: (message.usage['output_tokens'] as num?)?.toInt(),
-          );
     final response = request.buildResponse(
       text: message.text,
       toolCalls: message.toolCalls,
       providerId: id,
       finishReason: _finishReason(message.stopReason),
-      usage: usage,
+      usage: message.usage.isEmpty ? null : _usage(message.usage),
       rawValue: message,
       metadata: metadata,
     );
@@ -535,6 +539,20 @@ final class AnthropicProvider implements SeiseiProvider {
       }
     }
     return response;
+  }
+
+  static GenerationUsage _usage(JsonMap usage) {
+    int? count(String key) => (usage[key] as num?)?.toInt();
+    final uncached = count('input_tokens');
+    return GenerationUsage(
+      // `input_tokens` leaves out what the prompt cache wrote and read.
+      inputTokens: uncached == null
+          ? null
+          : uncached +
+                (count('cache_creation_input_tokens') ?? 0) +
+                (count('cache_read_input_tokens') ?? 0),
+      outputTokens: count('output_tokens'),
+    );
   }
 
   /// Whether [stopReason] means the reply fails whatever it holds, so a

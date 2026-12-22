@@ -22,7 +22,10 @@ hosted apps need OpenAI's approval first (its interest form).
 
 It uses `dart:io`, so it runs on Android, iOS and desktop, not the web.
 
-## Usage
+## Getting started
+
+[Add `seisei`, `seisei_openai` and `seisei_chatgpt` from
+git](../../README.md#install-from-git).
 
 ```dart
 final account = ChatGptAccount(store: mySecureStore, appName: 'Canvas');

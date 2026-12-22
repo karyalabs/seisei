@@ -5,11 +5,9 @@ Anthropic Messages API provider for
 output, streaming and tool calling with Claude models. It is pure Dart, so it
 works on every platform Flutter and Dart run on.
 
-## Usage
+## Getting started
 
-```sh
-dart pub add seisei:^0.3.0-dev.0 seisei_anthropic:^0.3.0-dev.0
-```
+[Add `seisei` and `seisei_anthropic` from git](../../README.md#install-from-git).
 
 ```dart
 import 'package:seisei/seisei.dart';
@@ -57,11 +55,14 @@ final chunk.
   conversation repeats those calls. The API only takes `thinking` after the
   exact prompt it was made for, so when older turns were trimmed or the tools
   or instructions changed, the replies are sent without it.
-- **Errors.** HTTP 401 and 403 and billing errors are `unauthorized`, 429 is
-  a `RateLimitedException` with `retryAfter`, or with `isQuota` when a spend
-  limit is reached, a prompt that is too long is
-  `contextLengthExceeded`, other rejected requests are `invalidRequest`, no or
-  a lost connection is `network`, `stop_reason: refusal` is `refused`, a
+- **Usage.** `inputTokens` is the whole prompt, tokens written to and read from
+  the prompt cache included. `AnthropicProvider.usageMetadataKey` in the
+  response metadata has the split.
+- **Errors.** A missing key, HTTP 401 and 403 and billing errors are
+  `unauthorized`, 429 is a `RateLimitedException` with `retryAfter`, or with
+  `isQuota` when a spend limit is reached, a prompt that is too long is
+  `contextLengthExceeded`, other rejected requests are `invalidRequest`, no or a
+  lost connection is `network`, `stop_reason: refusal` is `refused`, a
   structured reply or tool call cut off by `max_tokens` is `truncated`,
   `stop_reason: schema_enforcement_failed` is `decodeFailed`, and an overloaded
   or failing API is `providerUnavailable`. `retry:` retries `network`,

@@ -143,17 +143,25 @@ final class GeminiProvider implements SeiseiProvider {
       );
     }
     if (_apiKey.isEmpty) {
-      return const ProviderAvailability.unavailable(
-        'No API key is configured for the Gemini provider.',
-      );
+      return const ProviderAvailability.unavailable(_noApiKey);
     }
     return ProviderAvailability.available(capabilities: capabilities);
+  }
+
+  static const _noApiKey = 'No API key is configured for the Gemini provider.';
+
+  /// A missing key needs the user, so it is not reported as an outage.
+  void _checkApiKey() {
+    if (_apiKey.isEmpty) {
+      throw const SeiseiException(SeiseiErrorCode.unauthorized, _noApiKey);
+    }
   }
 
   @override
   Future<GenerationResponse<T>> generate<T>(
     GenerationRequest<T> request,
   ) async {
+    _checkApiKey();
     await checkCanServe(request);
     final abort = GenerationAbort(
       timeout: request.timeout,
@@ -177,6 +185,7 @@ final class GeminiProvider implements SeiseiProvider {
 
   @override
   Stream<GenerationChunk<T>> stream<T>(GenerationRequest<T> request) async* {
+    _checkApiKey();
     await checkCanServe(request, streaming: true);
     final abort = GenerationAbort(
       timeout: request.timeout,

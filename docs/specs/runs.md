@@ -20,15 +20,19 @@ call mid-run, stop it, or replay it in a test, and tools were untyped maps.
   of `length` on an answer means it was cut off; tool calls in such a reply
   are not run, and the run fails with `truncated`.
 - For each tool call: `ToolRequested`, then `ApprovalNeeded` and
-  `ApprovalDecided` when the policy asks or denies, then `ToolFinished` with
-  the result the model sees. Unknown tools, invalid arguments, denied calls
-  and anything a handler throws, `Error`s included, become error results so
-  the model can recover and a run never hangs on a tool.
+  `ApprovalDecided` when the policy asks or denies, then `ToolFinished` with the
+  result the model sees. Arguments are checked before approval is asked, so
+  nobody approves a call that cannot run. Unknown tools, invalid arguments,
+  denied calls and anything a handler throws, `Error`s included, become error
+  results so the model can recover and a run never hangs on a tool.
 - `run.cancel()` fails the run with `cancelled` and releases any waiting
   approval. No tool starts after it. A handler that is already running keeps
   going, but the run does not wait for it. Cancelling the request's own
   `CancellationToken` does the same.
 - `run.decide` returns `false` when the call is no longer waiting.
+  `run.pendingApprovals` lists the waiting `ToolCall`s.
+- `RunFailed` has the exception's `code`, `message`, `isRetryable`, `isQuota` and
+  `retryAfter`, so a UI needs only the events.
 - Passing `maxSteps` generations while still calling tools fails with
   `toolStepLimitExceeded`. A failure that is not a `SeiseiException`, such as
   a bug in a provider, ends the run with `unknown` and the error as `source`.
@@ -59,8 +63,10 @@ value, and any version but 2 throws it with `unsupported_version`.
 
 `seisei_test`'s `replayRun(log, start)` runs a new run against a
 `ReplayProvider` that answers step `n` with step `n` of the log, and answers
-approvals as the log did. Tools run for real, so a replay checks the app's
-tool code against a recorded model.
+approvals as the log did. When a call id repeats, its decisions are used in
+order. A step that failed fails again with the recorded code and message, and a
+run cancelled at an approval is cancelled there. Tools run for real, so a replay
+checks the app's tool code against a recorded model.
 
 ## Moving to kiso
 

@@ -8,9 +8,7 @@ web, Windows, Linux, and Apple platforms alike.
 
 ## Getting started
 
-```sh
-dart pub add seisei:^0.3.0-dev.0 seisei_openai:^0.3.0-dev.0
-```
+[Add `seisei` and `seisei_openai` from git](../../README.md#install-from-git).
 
 The quickest server to try is a local one. With
 [Ollama](https://ollama.com) running and `ollama pull llama3.2` done:
@@ -39,7 +37,6 @@ Future<void> main() async {
 ```
 
 For a hosted model, see the next section: keep the API key on a server.
-
 
 ## Usage
 
@@ -93,14 +90,14 @@ error, `source` is an `OpenAiApiError` with its code and message.
 | Condition | Code |
 | --- | --- |
 | Unreachable server, or a stream lost halfway | `network` |
-| 401, 402 or 403, `invalid_api_key`, or `headersProvider` threw | `unauthorized` |
+| No or a wrong key (401, 402 or 403, `invalid_api_key`), or `headersProvider` threw | `unauthorized` |
 | 429 | `rateLimited`, with `retryAfter` from `Retry-After` |
 | Used-up credit, a spend or usage limit, or the ChatGPT plan limit | `rateLimited` with `isQuota` |
-| `context_length_exceeded` | `contextLengthExceeded` |
+| `context_length_exceeded`, or llama.cpp's `exceed_context_size_error` | `contextLengthExceeded` |
 | Any other 4xx, such as an unknown model | `invalidRequest` |
 | 408 or 504 | `timeout` |
 | Any other 5xx | `providerUnavailable` |
-| A refusal, or an empty content-filter reply | `refused` |
+| A refusal, a request a safety policy stopped, or an empty content-filter reply | `refused` |
 | A structured reply, a tool call or an empty reply cut off by the output limit | `truncated` |
 
 `retry: RetryPolicy()` retries `network`, `timeout`, `rateLimited` and
@@ -125,6 +122,7 @@ in a `SeiseiRouter` created with `allowCloudFallback: true`.
 | --- | --- |
 | Ollama | `baseUrl: Uri.parse('http://localhost:11434/v1')` |
 | LM Studio | `baseUrl: Uri.parse('http://localhost:1234/v1')` |
+| llama.cpp (`llama-server`) | `baseUrl: Uri.parse('http://localhost:8080/v1')`; see [below](#llamacpp) |
 | OpenRouter | `baseUrl: Uri.parse('https://openrouter.ai/api/v1')`, `apiKey` |
 | Azure OpenAI | `baseUrl` set to `https://{resource}.openai.azure.com/openai/deployments/{deployment}`, `headers: {'api-key': key}`, `queryParameters: {'api-version': '2024-10-21'}` |
 
@@ -137,6 +135,42 @@ that the base URL is a loopback address.
 Remove capabilities the model lacks with `capabilities:` so `SeiseiRouter`
 skips the provider for those requests. Set `strictSchemas: false` for servers
 that reject OpenAI strict mode.
+
+### llama.cpp
+
+`llama-server` ignores `tools` when the request also has a schema, so the model
+never calls one. If your runs use both, take tool calling away and let Seisei
+emulate it on structured output:
+
+```dart
+final provider = OpenAiCompatibleProvider(
+  model: 'local',
+  baseUrl: Uri.parse('http://localhost:8080/v1'),
+  runsOnDevice: true,
+  capabilities: OpenAiCompatibleProvider.defaultCapabilities.difference({
+    ModelCapability.toolCalling,
+    ModelCapability.imageInput, // unless the model reads images
+  }),
+).withEmulatedTools();
+```
+
+Emulated tools also help a model whose chat template takes no tools, or no
+system message in the middle of a chat (Gemma 2, Mistral Nemo), which otherwise
+fails with `invalidRequest`.
+
+- A text-only model answers an image with HTTP 500, which looks like an outage
+  and is retried. Remove `imageInput`, as above.
+- The server does not enforce `minimum` and `maximum` on a `NumberSchema`
+  (those of an `IntegerSchema` it does), nor a `pattern` that uses `\d`,
+  lookahead or no `^` and `$`. Write `^[0-9]+$` instead. The reply is still
+  checked, so a miss is `decodeFailed`.
+- A tool call cut off by the output limit can come back from `generate` as text
+  with `finishReason` `length`. Streams and runs report it as `truncated`.
+- A server with one model accepts any `model` name.
+- A reasoning model sends no chunks while it thinks, since its
+  `reasoning_content` is dropped. Allow for that in `timeout`.
+- To force a tool, `tool_choice` in the request options must be a string such as
+  `required`; the server ignores an object.
 
 ## Structured output
 

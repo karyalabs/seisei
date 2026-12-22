@@ -75,7 +75,12 @@ SeiseiException openAiException(
   Object? raw,
 }) {
   final type = error['type']?.toString();
-  final code = error['code']?.toString() ?? type;
+  // Some servers, llama.cpp among them, repeat the HTTP status in `code` and
+  // put the reason in `type`.
+  final code = switch (error['code']) {
+    final num status => type ?? '$status',
+    final code => code?.toString() ?? type,
+  };
   final message = error['message']?.toString();
   final isQuota = _quotaCodes.contains(code) || type == 'insufficient_quota';
   final planLimit = code == planUsageLimitErrorCode;
@@ -94,7 +99,8 @@ SeiseiException openAiException(
       'invalid_api_key' ||
       'token_expired' ||
       'subscription_sharing_invalid_user' => SeiseiErrorCode.unauthorized,
-      'context_length_exceeded' => SeiseiErrorCode.contextLengthExceeded,
+      'context_length_exceeded' ||
+      'exceed_context_size_error' => SeiseiErrorCode.contextLengthExceeded,
       _ when _policyCodes.contains(code) => SeiseiErrorCode.refused,
       _ when _planRejections.contains(code) => SeiseiErrorCode.invalidRequest,
       // Without an HTTP status, only the error itself says who is at fault.

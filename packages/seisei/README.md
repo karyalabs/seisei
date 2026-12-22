@@ -6,13 +6,9 @@ conversations, routing and retries. The models live in provider packages.
 
 ## Getting started
 
-Add `seisei` and a provider. This one runs against
-[Ollama](https://ollama.com) on your machine, so it needs no API key
-(`ollama pull llama3.2` first):
-
-```sh
-dart pub add seisei:^0.3.0-dev.0 seisei_openai:^0.3.0-dev.0
-```
+[Add `seisei` and `seisei_openai` from git](../../README.md#install-from-git).
+This example runs against [Ollama](https://ollama.com) on your machine, so it
+needs no API key (`ollama pull llama3.2` first):
 
 <!-- readme-snippet: check -->
 ```dart
@@ -79,6 +75,7 @@ Future<City> largestCity(SeiseiClient client) async {
 
 The reply is checked against the schema before `fromJson` runs, so a malformed
 answer is a `SeiseiException` (`decodeFailed`), never a bad object.
+A code fence or a sentence around the JSON object does no harm.
 `seisei_generator` can write the schema and `fromJson` for you.
 
 ### Schemas
@@ -181,18 +178,39 @@ await for (final chunk in client.stream(request)) {
 ### Streaming
 
 - `GenerationChunk.delta` is the text added.
-- `GenerationChunk.partialValue` is your type decoded from the reply so far,
-  when it can be.
+- `GenerationChunk.partialValue` is your type decoded from the reply so far. It
+  stays `null` until your `fromJson` can read it, which is usually when the last
+  required field has arrived.
 - `GenerationChunk.outputOps` are the changes to a structured reply since the
   last chunk: RFC 6902 `add`, `replace` and `remove` with JSON Pointer paths.
   `applyValueOps` applies them.
 - `GenerationChunk.value` is the final value, on the chunk with `isDone`.
 
+To show a form or card while it fills in, apply the ops instead of waiting for
+`partialValue`:
+
+<!-- readme-snippet: check -->
+```dart
+import 'package:seisei/seisei.dart';
+
+Stream<Object?> preview(
+  SeiseiClient client,
+  GenerationRequest<Object?> request,
+) async* {
+  Object? draft = const <String, Object?>{};
+  await for (final chunk in client.stream(request)) {
+    draft = applyValueOps(draft, chunk.outputOps).value;
+    yield draft; // {}, {title: A day}, {title: A day hike, stops: []}, ...
+  }
+}
+```
+
 ### Images
 
 Pass `images` to ask about a photo, a receipt or a screenshot. A
 `GenerationImage` comes from encoded bytes (PNG, JPEG, WebP or GIF) or an
-`https` URL the provider fetches:
+`https` URL the provider fetches. Anything else, such as a HEIC photo, throws an
+`ArgumentError` when you create it:
 
 ```dart
 final receipt = await client.generateStructured(
@@ -216,26 +234,37 @@ and `isRetryable` whether the same request may work later:
 | --- | --- | --- |
 | `network` | no connection, or it was lost | offer to try again |
 | `timeout` | too slow, or past the request's `timeout` | offer to try again |
-| `rateLimited` | too many requests; `RateLimitedException.retryAfter` may say how long to wait | wait, then try again |
+| `rateLimited` | too many requests; `retryAfter` may say how long to wait | wait, then try again |
 | `rateLimited` with `isQuota` | a plan, credit or daily allowance is used up | tell the user, or use another provider |
 | `providerUnavailable` | the model is not downloaded or ready, or its service is failing | try again later, or use another provider |
-| `unauthorized` | the key or token is missing, wrong or not allowed | sign in again |
+| `unauthorized` | the key or token is missing, wrong or not allowed | ask for the key, or sign in again |
 | `contextLengthExceeded` | the input is too long for the model | send less |
 | `invalidRequest` | the provider rejected the request | fix the model name or options |
 | `unsupportedCapability` | the provider cannot do what the request needs | use another provider |
 | `privacyPolicyRejected` | the request may not leave the device | allow it, or use an on-device provider |
-| `refused` | the model or its safety system said no | change the request |
+| `refused` | the model or its safety system said no, or a content filter left no text | change the request |
 | `truncated` | the reply hit the output limit | raise `maxOutputTokens` |
 | `decodeFailed` | the reply did not match the schema | ask again, or simplify the schema |
 | `toolStepLimitExceeded` | a run kept calling tools until `maxSteps` | raise `maxSteps`, or narrow the task |
 | `cancelled` | your `CancellationToken` fired | nothing |
 | `unknown` | an unexplained failure, such as a bug in a provider | read `source` |
 
+`message` is written for developers. Log it, and show your own words:
+
 ```dart
 try {
   show((await client.generate(request)).value);
 } on SeiseiException catch (error) {
-  showError(error.message, canRetry: error.isRetryable);
+  log('$error');
+  showError(
+    switch (error.code) {
+      .network => 'You seem to be offline.',
+      .unauthorized => 'Check your API key.',
+      .refused => 'The model will not answer this.',
+      _ => 'Something went wrong.',
+    },
+    canRetry: error.isRetryable,
+  );
 }
 ```
 
@@ -279,7 +308,15 @@ await for (final event in run.events) {
     case TextDelta(:final text):
       stdout.write(text);
     case ApprovalNeeded(:final call):
-      run.decide(call.id, const ApprovalDecision.approve());
+      final approved = await confirm('Allow ${call.name}?');
+      run.decide(
+        call.id,
+        approved
+            ? const ApprovalDecision.approve()
+            : const ApprovalDecision.deny(),
+      );
+    case RunFailed(:final code, :final isRetryable):
+      showError(code, canRetry: isRetryable);
     default:
   }
 }
@@ -288,7 +325,12 @@ final answer = await run.result;
 
 - Tool names are 1 to 64 letters, digits, `_` or `-`.
 - Invalid arguments, a handler that throws and a denied call go back to the
-  model as error results, so it can recover.
+  model as error results, so it can recover. Arguments are checked before you
+  are asked to approve the call.
+- `run.pendingApprovals` lists the calls still waiting, for a screen that opens
+  late.
+- `RunFailed` carries the same `code`, `isRetryable`, `isQuota` and `retryAfter`
+  as the exception from `run.result`, so listening to the events is enough.
 - `approval:` takes an `ApprovalPolicy`, for example
   `ApprovalPolicy.askFor({Effect.external})`.
 - `run.log` is the whole run as JSON, and `replayRun` in `seisei_test` replays
@@ -312,8 +354,10 @@ far, tool results included, is written into one prompt. Providers that
 already call tools get the request unchanged. A typed `Tool` sends its
 input schema; a `Tool.json` tool's JSON Schema is converted when it uses
 plain objects, strings, numbers, booleans, lists and string enums, and the
-model writes the arguments as JSON text otherwise. A tool may not be named
-`answer`. See
+model writes the arguments as JSON text otherwise. Arguments that do not match
+go back to the model, as they do for any provider. A tool may not be named
+`answer`. The answer does not stream: it arrives as one `TextDelta`, since the
+model writes it inside JSON. See
 [docs/specs/emulated-tools.md](../../docs/specs/emulated-tools.md).
 
 ## Conversations
@@ -340,12 +384,42 @@ final restored = Conversation.fromJson(await load(), client);
 ```
 
 A turn that fails or is cancelled leaves `history` alone and waits in `failed`
-for `retry()`. Retrying a finished turn keeps its old answer until the new one
-arrives. `undo()` drops the last turn, `ask<T>` asks for a structured
-answer, and `sendRequest` sends any `GenerationRequest` under its own privacy
-policy. Saved chats include their images, so they can be large. Pass the
-instructions, tools and policy again when you restore one. See
-[docs/specs/conversation.md](../../docs/specs/conversation.md).
+for `retry()`. `toJson()` saves only `history`, so keep a failed message
+yourself if it should survive a restart. Retrying a finished turn keeps its old
+answer until the new one arrives. `undo()` drops the last turn, `ask<T>` asks
+for a structured answer, and `sendRequest` sends any `GenerationRequest` under
+its own privacy policy. Saved chats include their images, so they can be large.
+Pass the instructions, tools and policy again when you restore one. After
+`close()`, starting a turn throws a `StateError`.
+
+Cancelling a turn drops the text written so far. To keep it after a Stop button,
+collect the `TextDelta`s and start a new conversation from them:
+
+<!-- readme-snippet: check -->
+```dart
+import 'package:seisei/seisei.dart';
+
+/// Stops the answer in progress and keeps the [partial] text of it.
+Future<Conversation> stop(Conversation chat, String partial) async {
+  final question = chat.pending;
+  await chat.close();
+  return Conversation(
+    chat.client,
+    instructions: chat.instructions,
+    tools: chat.tools,
+    approval: chat.approval,
+    privacyPolicy: chat.privacyPolicy,
+    // And any other option you set on the first one.
+    history: [
+      ...chat.history,
+      ...question,
+      if (partial.isNotEmpty) GenerationMessage.assistant(text: partial),
+    ],
+  );
+}
+```
+
+See [docs/specs/conversation.md](../../docs/specs/conversation.md).
 
 ## Routing and privacy
 
@@ -400,16 +474,18 @@ Three decorators wrap any `SeiseiProvider` and keep its `id`, so they compose
 with each other and with `SeiseiRouter`:
 
 - `provider.withRetry(policy)` retries under a `RetryPolicy`: exponential
-  backoff with jitter, honouring a `Retry-After` hint. It retries `network`,
-  `timeout`, `rateLimited` and `providerUnavailable` unless you set
-  `retryOn`, and never a used-up quota (`isQuota`). Streams retry only before
-  their first chunk. The HTTP providers take the same policy as `retry:`, so
-  do not wrap them again.
+  backoff with jitter. A `Retry-After` hint on any of these errors replaces the
+  backoff. It retries `network`, `timeout`, `rateLimited` and
+  `providerUnavailable` unless you set `retryOn`, and never a used-up quota
+  (`isQuota`). Streams retry only before their first chunk. The HTTP providers
+  take the same policy as `retry:`, so do not wrap them again.
 - `provider.observe(onEvent)` reports a `ProviderRequestStarted`, then a
   `ProviderRequestFinished` (usage, latency, finish reason and the provider
   that served it) or a `ProviderRequestFailed`, for logs, traces and metrics.
 - `UsageMeter` adds up requests, failures and tokens per provider id; feed it
-  with `observe(meter.record)` and read `meter.snapshot()`.
+  with `observe(meter.record)` and read `meter.snapshot()`. A failed request
+  counts no tokens, even when the provider billed for a reply that did not
+  decode.
 
 Retry each provider inside the router, so a provider gets its retries before
 the router falls back, and observe outside it, so each app request is one
