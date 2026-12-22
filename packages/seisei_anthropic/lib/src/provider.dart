@@ -273,7 +273,8 @@ final class AnthropicProvider implements SeiseiProvider {
         _message(
           content: [
             for (final builder in blocks.values)
-              builder.build(_finishReason(stopReason)),
+              if (!_isDiscarded(stopReason) || !builder.isToolUse)
+                builder.build(_finishReason(stopReason)),
           ],
           stopReason: stopReason,
           model: responseModel,
@@ -536,6 +537,11 @@ final class AnthropicProvider implements SeiseiProvider {
     return response;
   }
 
+  /// Whether [stopReason] means the reply fails whatever it holds, so a
+  /// tool call it was cut off in must not be parsed.
+  static bool _isDiscarded(String? stopReason) =>
+      stopReason == 'refusal' || stopReason == 'schema_enforcement_failed';
+
   static FinishReason? _finishReason(String? stopReason) =>
       switch (stopReason) {
         null => null,
@@ -576,10 +582,16 @@ final class AnthropicProvider implements SeiseiProvider {
     );
   }
 
-  /// Whether [error] says a spend limit is reached. The monthly cap has an
-  /// error code; a limit set by the user has only its documented message.
+  /// Whether [error] says a spend limit is reached. Limits set by Anthropic
+  /// or a contract have an error code; a limit set by the user has only its
+  /// documented message.
   static bool _isSpendLimit(JsonMap error) {
-    if (error['details'] case {'error_code': 'enforced_spend_limit_reached'}) {
+    if (error['details'] case {
+      'error_code':
+          'enforced_spend_limit_reached' ||
+          'contract_spend_limit_reached' ||
+          'linked_organization_spend_limit_reached',
+    }) {
       return true;
     }
     return RegExp(
@@ -616,6 +628,8 @@ final class _BlockBuilder {
   final _json = StringBuffer();
   final _thinking = StringBuffer();
   final _signature = StringBuffer();
+
+  bool get isToolUse => _block['type'] == 'tool_use';
 
   /// Applies [delta] and returns the reply text it adds, if any.
   String? add(JsonMap delta) {

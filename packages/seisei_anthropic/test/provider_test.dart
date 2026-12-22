@@ -360,6 +360,45 @@ void main() {
     }
   });
 
+  test('should report a refusal that cuts off a tool call', () async {
+    server.enqueue(
+      const FakeReply.sse([
+        {
+          'type': 'content_block_start',
+          'index': 0,
+          'content_block': {
+            'type': 'tool_use',
+            'id': 't',
+            'name': 'look',
+            'input': <String, Object?>{},
+          },
+        },
+        {
+          'type': 'content_block_delta',
+          'index': 0,
+          'delta': {'type': 'input_json_delta', 'partial_json': '{"at":"Pa'},
+        },
+        {
+          'type': 'message_delta',
+          'delta': {'stop_reason': 'refusal'},
+        },
+      ]),
+    );
+
+    await expectLater(
+      provider
+          .stream(_conversation(const [GenerationMessage.user('Hi')]))
+          .drain<void>(),
+      throwsA(
+        isA<SeiseiException>().having(
+          (e) => e.code,
+          'code',
+          SeiseiErrorCode.refused,
+        ),
+      ),
+    );
+  });
+
   test('should drop thinking once the prompt before it changed', () async {
     final history = <GenerationMessage>[];
     for (final id in ['a', 'b']) {
@@ -419,6 +458,22 @@ void main() {
         {
           'type': 'invalid_request_error',
           'message': 'You have reached your specified API usage limits.',
+        },
+      ),
+      (
+        429,
+        {
+          'type': 'rate_limit_error',
+          'message': 'Contract limit.',
+          'details': {'error_code': 'contract_spend_limit_reached'},
+        },
+      ),
+      (
+        402,
+        {
+          'type': 'billing_error',
+          'message': 'Linked organization limit.',
+          'details': {'error_code': 'linked_organization_spend_limit_reached'},
         },
       ),
     ]) {

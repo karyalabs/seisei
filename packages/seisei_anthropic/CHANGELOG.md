@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Contract and linked-organization spend limits set
+  `RateLimitedException.isQuota`, and a refusal in the middle of a streamed
+  tool call is `refused` instead of `decodeFailed`.
 - **Breaking:** failures use seisei's new codes. No connection, or a stream
   that ends without a stop reason, is `network`; `invalid_request_error`,
   `not_found_error` and `request_too_large` are `invalidRequest`; a prompt
