@@ -1,5 +1,8 @@
 ## Unreleased
 
+- **Breaking:** `OpenAiRetryPolicy` is gone. `retry:` takes seisei's
+  `RetryPolicy`, which adds jitter (default 0.2; pass `jitter: 0` for the
+  old exact backoff) and an injectable `sleep`.
 - `OpenAiResponsesProvider` for the Responses API (`POST /responses`). It
   streams over the wire, sends `store: false` by default, and supports
   structured output, function tools and multi-turn input. A

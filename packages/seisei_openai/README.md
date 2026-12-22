@@ -58,7 +58,7 @@ final provider = OpenAiCompatibleProvider(
   headersProvider: () async => {
     'authorization': 'Bearer ${await session.accessToken()}',
   },
-  retry: const OpenAiRetryPolicy(),
+  retry: const RetryPolicy(),
 );
 final client = SeiseiClient(provider: provider);
 
@@ -91,9 +91,10 @@ final provider = OpenAiCompatibleProvider(
 
 ### Retries and usage
 
-`retry: OpenAiRetryPolicy()` retries rate limits (honouring `Retry-After`),
+`retry: RetryPolicy()` retries rate limits (honouring `Retry-After`),
 HTTP 408, 500, 502, 503 and 504, and failed connections, with exponential
-backoff. A stream is only retried before its first event. Without a policy
+backoff and jitter (seisei's shared `RetryPolicy`). A stream is only retried
+before its first event. Without a policy
 the first failure is reported. Failures are typed `SeiseiException`s:
 `unauthorized`, `rateLimited`, `timeout`, `refused`, `truncated` and
 `providerUnavailable`.

@@ -8,7 +8,6 @@ import 'package:seisei/seisei.dart';
 import 'package:seisei_anthropic/src/json_schema.dart';
 import 'package:seisei_anthropic/src/message.dart';
 import 'package:seisei_anthropic/src/partial_json.dart';
-import 'package:seisei_anthropic/src/retry.dart';
 
 /// Seisei provider for the Anthropic Messages API (`POST /v1/messages`).
 ///
@@ -100,7 +99,7 @@ final class AnthropicProvider implements SeiseiProvider {
 
   /// Retries for rate limits and transient server errors, or `null` to fail
   /// on the first error.
-  final AnthropicRetryPolicy? retry;
+  final RetryPolicy? retry;
 
   /// Capabilities of the configured model.
   final Set<ModelCapability> capabilities;
@@ -370,7 +369,7 @@ final class AnthropicProvider implements SeiseiProvider {
           ? retry?.delayAfter(attempt, retryAfter: retryAfter)
           : null;
       if (delay == null) throw failure;
-      await abort.guard(Future<void>.delayed(delay));
+      await abort.guard(retry!.wait(delay));
     }
   }
 

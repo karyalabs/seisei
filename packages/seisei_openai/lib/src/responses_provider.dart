@@ -6,7 +6,6 @@ import 'package:http_parser/http_parser.dart' as http_parser;
 import 'package:seisei/seisei.dart';
 import 'package:seisei_openai/src/json_schema.dart';
 import 'package:seisei_openai/src/partial_json.dart';
-import 'package:seisei_openai/src/retry.dart';
 import 'package:seisei_openai/src/sse.dart';
 
 /// Seisei provider for the OpenAI Responses API (`POST {baseUrl}/responses`).
@@ -107,7 +106,7 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
 
   /// Retries for rate limits and transient server errors, or `null` to fail
   /// on the first error. The plan usage limit is never retried.
-  final OpenAiRetryPolicy? retry;
+  final RetryPolicy? retry;
 
   /// Capabilities of the configured model.
   final Set<ModelCapability> capabilities;
@@ -408,7 +407,7 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
           ? retry?.delayAfter(attempt, retryAfter: retryAfter)
           : null;
       if (delay == null) throw failure;
-      await abort.guard(Future<void>.delayed(delay));
+      await abort.guard(retry!.wait(delay));
     }
   }
 

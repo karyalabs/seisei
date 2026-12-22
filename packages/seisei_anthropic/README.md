@@ -19,7 +19,7 @@ final provider = AnthropicProvider(
   model: 'claude-sonnet-5-5',
   // The user's own key, from your app's settings or secure storage.
   apiKey: userApiKey,
-  retry: const AnthropicRetryPolicy(),
+  retry: const RetryPolicy(),
 );
 final client = SeiseiClient(provider: provider);
 

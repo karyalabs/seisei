@@ -143,7 +143,7 @@ void main() {
     final limited = OpenAiResponsesProvider(
       model: 'gpt-test',
       baseUrl: server.baseUrl,
-      retry: const OpenAiRetryPolicy(initialDelay: Duration.zero),
+      retry: const RetryPolicy(initialDelay: Duration.zero),
     );
     addTearDown(limited.close);
     server.enqueue(

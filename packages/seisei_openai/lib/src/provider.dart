@@ -7,7 +7,6 @@ import 'package:seisei/seisei.dart';
 import 'package:seisei_openai/src/completion.dart';
 import 'package:seisei_openai/src/json_schema.dart';
 import 'package:seisei_openai/src/partial_json.dart';
-import 'package:seisei_openai/src/retry.dart';
 import 'package:seisei_openai/src/sse.dart';
 
 /// Seisei provider for OpenAI-compatible chat completions endpoints.
@@ -179,7 +178,7 @@ final class OpenAiCompatibleProvider implements SeiseiProvider {
 
   /// Retries for rate limits and transient server errors, or `null` to fail
   /// on the first error.
-  final OpenAiRetryPolicy? retry;
+  final RetryPolicy? retry;
 
   /// Whether streams ask for token usage (`stream_options.include_usage`),
   /// reported on the final chunk.
@@ -483,7 +482,7 @@ final class OpenAiCompatibleProvider implements SeiseiProvider {
           ? retry?.delayAfter(attempt, retryAfter: retryAfter)
           : null;
       if (delay == null) throw failure;
-      await abort.guard(Future<void>.delayed(delay));
+      await abort.guard(retry!.wait(delay));
     }
   }
 

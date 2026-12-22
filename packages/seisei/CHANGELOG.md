@@ -1,5 +1,12 @@
 ## Unreleased
 
+- Provider middleware: `RetryPolicy` (exponential backoff with jitter,
+  `Retry-After`, retryable codes) and `provider.withRetry(policy)`, which
+  retries streams only before their first chunk; `provider.observe(onEvent)`
+  with sealed `ProviderEvent`s (`ProviderRequestStarted`,
+  `ProviderRequestFinished` with usage and latency, `ProviderRequestFailed`);
+  and `UsageMeter`, which sums requests and tokens per provider id. See
+  `docs/specs/middleware.md`.
 - A `null` on an optional field that is not nullable now reads as absent, in
   structured output and in tool arguments, because models often write
   `null` for a field they leave out. New `ObjectSchema.dropAbsentNulls`.

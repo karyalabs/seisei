@@ -297,6 +297,63 @@ availability, capability, and privacy checks without generating. Each
 `RoutingDecision` carries the provider id, whether it was accepted, a reason,
 and the `SeiseiErrorCode` of a rejection.
 
+## Production setup
+
+Three decorators wrap any `SeiseiProvider` and keep its `id`, so they compose
+with each other and with `SeiseiRouter`:
+
+- `provider.withRetry(policy)` retries rate limits, timeouts and unreachable
+  services under a `RetryPolicy`: exponential backoff with jitter, honouring
+  a `Retry-After` hint, and never retrying `cancelled`, `refused`,
+  `unauthorized` or `decodeFailed`. Streams retry only before their first
+  chunk. HTTP providers (`seisei_openai`, `seisei_anthropic`) take the same
+  `RetryPolicy` as `retry:` and decide per HTTP status, so do not wrap them
+  again.
+- `provider.observe(onEvent)` reports a `ProviderRequestStarted`, then a
+  `ProviderRequestFinished` (usage, latency, finish reason and the provider
+  that served it) or a `ProviderRequestFailed`, for logs, traces and metrics.
+- `UsageMeter` adds up requests, failures and tokens per provider id; feed it
+  with `observe(meter.record)` and read `meter.snapshot()`.
+
+Retry each provider inside the router, so a provider gets its retries before
+the router falls back, and observe outside it, so each app request is one
+event with the provider that served it:
+
+<!-- readme-snippet: check -->
+```dart
+import 'package:seisei/seisei.dart';
+import 'package:seisei_openai/seisei_openai.dart';
+
+final meter = UsageMeter();
+
+SeiseiProvider productionProvider(SeiseiProvider onDevice, String apiKey) {
+  return SeiseiRouter(
+    [
+      onDevice.withRetry(const RetryPolicy(maxAttempts: 2)),
+      OpenAiCompatibleProvider(
+        model: 'gpt-4.1-mini',
+        apiKey: apiKey,
+        retry: const RetryPolicy(),
+      ),
+    ],
+    allowCloudFallback: true,
+  ).observe((event) {
+    meter.record(event);
+    switch (event) {
+      case ProviderRequestStarted():
+        break;
+      case ProviderRequestFinished(:final providerId, :final latency):
+        print('$providerId answered in ${latency.inMilliseconds} ms');
+      case ProviderRequestFailed(:final error):
+        print('generation failed: ${error.code.name}');
+    }
+  });
+}
+```
+
+To see every provider a router tried, observe each provider inside it as
+well. See `docs/specs/middleware.md`.
+
 ## Scope
 
 This package does not include Apple Foundation Models bindings, cloud
