@@ -1,7 +1,7 @@
 # seisei_ui
 
 **Discontinued.** Replaced by
-[`seisei_tagflow`](https://github.com/devaryakjha/seisei/tree/main/packages/seisei_tagflow)
+[`seisei_tagflow`](https://github.com/karyalabs/seisei/tree/main/packages/seisei_tagflow)
 together with
 [`tagflow_flutter`](https://github.com/karyalabs/tagflow): model output
 becomes a tagflow document, rendered by `TagflowView`.

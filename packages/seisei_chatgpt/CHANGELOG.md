@@ -1,5 +1,17 @@
 ## Unreleased
 
+- A failed token refresh signs the person out only when OpenAI says the
+  refresh token is no longer good, not for a rate limit or an outage;
+  `ChatGptAuthErrorCode.network` covers those now. `models()` refreshes the
+  token once on a 401.
+- Requests made offline fail with `network`, not `unauthorized`.
+- `provider()` takes `retry`, and no longer sends `temperature`,
+  `max_output_tokens` or `system` messages, which plans reject.
+- Signing out during a token refresh no longer signs the person back in.
+- The plan's usage limit is a `RateLimitedException` with `isQuota` set.
+- `provider()` accepts images: the Responses provider it builds reports
+  `ModelCapability.imageInput` and sends them as `input_image` parts.
+
 - When the code exchange right after a new registration returns
   `invalid_grant`, authorize once more with the issued client id, as
   OpenAI's guide says.

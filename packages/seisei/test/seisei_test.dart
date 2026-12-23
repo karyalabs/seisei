@@ -109,7 +109,7 @@ final class _EchoProvider implements SeiseiProvider {
 
   @override
   Future<ProviderAvailability> availability() async {
-    return ProviderAvailability.available(
+    return const ProviderAvailability.available(
       capabilities: {ModelCapability.structuredGeneration},
     );
   }

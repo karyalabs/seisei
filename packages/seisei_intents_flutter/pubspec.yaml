@@ -1,8 +1,8 @@
 name: seisei_intents_flutter
 description: Flutter runtime bridge and iOS/macOS plugin that connect seisei_intents app actions to generated App Intents.
 version: 0.3.0-dev.0
-repository: https://github.com/devaryakjha/seisei
-issue_tracker: https://github.com/devaryakjha/seisei/issues
+repository: https://github.com/karyalabs/seisei
+issue_tracker: https://github.com/karyalabs/seisei/issues
 topics:
   - ai
   - flutter

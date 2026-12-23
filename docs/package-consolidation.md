@@ -4,6 +4,9 @@
 > published. `seisei_tagflow` returns as a pure-Dart bridge to the rebuilt
 > tagflow, rendered with `tagflow_flutter`; see
 > [specs/seisei-tagflow.md](specs/seisei-tagflow.md).
+>
+> This page records the `0.2` package moves. Names inside the packages have
+> changed since; follow [migrating-to-1.0.md](migrating-to-1.0.md) to upgrade.
 
 Seisei `0.2.0-dev.0` merges nine Dart packages into five and adds two new
 ones, for seven published packages. Every package now shares one version, and every package uses the `very_good_analysis` lint set

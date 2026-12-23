@@ -8,7 +8,6 @@ final class SeiseiAppleRequestTests: XCTestCase {
     let request = try SeiseiAppleRequest.parse([
       "requestId": NSNumber(value: 7),
       "prompt": "Hi",
-      "mode": "system",
       "instructions": "Be brief.",
       "temperature": NSNumber(value: 0.5),
       "maximumResponseTokens": NSNumber(value: 64),
@@ -36,42 +35,10 @@ final class SeiseiAppleRequestTests: XCTestCase {
   }
 
   func testRejectsAMissingPrompt() {
-    XCTAssertThrowsError(try SeiseiAppleRequest.parse(["mode": "system"])) {
+    XCTAssertThrowsError(try SeiseiAppleRequest.parse(["schema": "{}"])) {
       XCTAssertEqual(($0 as? SeiseiAppleBridgeError)?.code, "invalid_arguments")
     }
     XCTAssertThrowsError(try SeiseiAppleRequest.parse(nil))
-  }
-
-  func testRejectsModesOtherThanSystem() {
-    XCTAssertThrowsError(
-      try SeiseiAppleRequest.parse(["prompt": "Hi", "mode": "pcc"])
-    ) {
-      XCTAssertEqual(($0 as? SeiseiAppleBridgeError)?.code, "unsupported_mode")
-    }
-  }
-
-  func testReadsALegacySchemaFile() throws {
-    let url = FileManager.default.temporaryDirectory
-      .appendingPathComponent("seisei_schema_\(UUID().uuidString).json")
-    try Data("{}".utf8).write(to: url)
-    defer { try? FileManager.default.removeItem(at: url) }
-
-    let request = try SeiseiAppleRequest.parse([
-      "prompt": "Hi",
-      "schemaPath": url.path,
-    ])
-    XCTAssertEqual(request.schemaJSON, Data("{}".utf8))
-  }
-
-  func testReportsAMissingSchemaFile() {
-    XCTAssertThrowsError(
-      try SeiseiAppleRequest.parse([
-        "prompt": "Hi",
-        "schemaPath": "/nonexistent/seisei.json",
-      ])
-    ) {
-      XCTAssertEqual(($0 as? SeiseiAppleBridgeError)?.code, "invalid_arguments")
-    }
   }
 
   func testReadsCancelAndCloseArguments() {
@@ -84,6 +51,18 @@ final class SeiseiAppleRequestTests: XCTestCase {
 
 private struct FakeGenerationError: Error, CustomStringConvertible {
   let description: String
+}
+
+/// Describes itself in prose, as the iOS 27 errors do.
+private enum FakeModelError: Error, CustomDebugStringConvertible {
+  case guardrailViolation(String)
+  case refusal(String)
+  case rateLimited(String)
+  case contextSizeExceeded(String)
+  case timeout(String)
+  case unsupportedCapability(String)
+
+  var debugDescription: String { "The request failed." }
 }
 
 final class SeiseiAppleErrorCodeTests: XCTestCase {
@@ -106,13 +85,27 @@ final class SeiseiAppleErrorCodeTests: XCTestCase {
     }
   }
 
+  func testMapsErrorsThatDescribeThemselvesInProseByCaseName() {
+    let cases: [(FakeModelError, String)] = [
+      (.guardrailViolation(""), "refused"),
+      (.refusal(""), "refused"),
+      (.rateLimited(""), "rate_limited"),
+      (.contextSizeExceeded(""), "context_window_exceeded"),
+      (.timeout(""), "timeout"),
+      (.unsupportedCapability(""), "generation_failed"),
+    ]
+    for (error, code) in cases {
+      XCTAssertEqual(seiseiAppleErrorCode(for: error), code)
+    }
+  }
+
   func testMapsCancellationAndBridgeErrors() {
     XCTAssertEqual(seiseiAppleErrorCode(for: CancellationError()), "cancelled")
     XCTAssertEqual(
       seiseiAppleErrorCode(
-        for: SeiseiAppleBridgeError(code: "unsupported_mode", message: "")
+        for: SeiseiAppleBridgeError(code: "invalid_arguments", message: "")
       ),
-      "unsupported_mode"
+      "invalid_arguments"
     )
   }
 }
@@ -126,6 +119,12 @@ final class SeiseiAppleStreamTests: XCTestCase {
     // A rewrite of earlier text is sent whole.
     XCTAssertEqual(delta.next("Help"), "Help")
     XCTAssertEqual(delta.content, "Help")
+  }
+
+  func testTextDeltaExtendsTheLastCharacter() {
+    var delta = SeiseiAppleTextDelta()
+    XCTAssertEqual(delta.next("Hi \u{1F44B}"), "Hi \u{1F44B}")
+    XCTAssertEqual(delta.next("Hi \u{1F44B}\u{1F3FD}!"), "\u{1F3FD}!")
   }
 
   func testEventsCarryTheirRequestId() {

@@ -131,6 +131,7 @@ final Schema _spans = Schema.list(
   Schema.anyOf([
     const Schema.string(),
     Schema.object(
+      name: 'Span',
       required: {'text': const Schema.string()},
       optional: {
         'marks': Schema.list(
@@ -146,9 +147,11 @@ final Schema _spans = Schema.list(
 );
 
 final Schema _list = Schema.object(
+  name: 'List',
   required: {
     'items': Schema.list(
       Schema.object(
+        name: 'ListItem',
         required: {'spans': _spans},
         optional: {
           'checked': const Schema.boolean(
@@ -161,9 +164,13 @@ final Schema _list = Schema.object(
   optional: {'ordered': const Schema.boolean()},
 );
 
-final Schema _paragraph = Schema.object(required: {'spans': _spans});
+final Schema _paragraph = Schema.object(
+  name: 'Paragraph',
+  required: {'spans': _spans},
+);
 
 const Schema _code = Schema.object(
+  name: 'Code',
   required: {'text': Schema.string()},
   optional: {'language': Schema.string()},
 );

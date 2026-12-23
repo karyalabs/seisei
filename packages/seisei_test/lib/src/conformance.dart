@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:seisei/seisei.dart';
+import 'package:seisei_test/src/scripted_provider.dart';
 import 'package:test/test.dart';
 
 /// Matches a [SeiseiException] with [code].
@@ -75,7 +76,10 @@ void testProviderErrorConformance(
 
     test('should not fall back after a cancellation', () async {
       final provider = await hangingProvider();
-      final fallback = await hangingProvider();
+      final fallback = ScriptedProvider(
+        id: 'fallback',
+        replies: const [ScriptedReply.value('fallback')],
+      );
       final token = CancellationToken();
       final result = SeiseiRouter([
         provider,
@@ -84,6 +88,7 @@ void testProviderErrorConformance(
       await Future<void>.delayed(timeout);
       token.cancel();
       await expectLater(result, throwsSeiseiError(SeiseiErrorCode.cancelled));
+      expect(fallback.requests, isEmpty);
     });
 
     if (streams) {

@@ -64,6 +64,7 @@ Object? _dropNulls(Schema schema, Object? value) {
         null => value,
       };
     case AnyOfSchema(:final variants):
+      if (schema.validate(value).isEmpty) return value;
       for (final variant in variants) {
         final cleaned = _dropNulls(variant, value);
         if (variant.validate(cleaned).isEmpty) return cleaned;

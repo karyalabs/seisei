@@ -6,6 +6,8 @@ part of 'draft.dart';
 // SchemaGenerator
 // **************************************************************************
 
+// ignore_for_file: type=lint
+
 final _$MessageVariants = <String, ObjectSchema>{
   'note': _$NoteMessageSchema,
   'image': _$ImageMessageSchema,
@@ -61,7 +63,7 @@ ImageMessage _$ImageMessageFromJson(Map<String, Object?> json) => ImageMessage(
   url: json['url']! as String,
   width: switch (json['width']) {
     null => null,
-    final value => value as int,
+    final value => (value as num).toInt(),
   },
 );
 
@@ -92,7 +94,7 @@ Draft _$DraftFromJson(Map<String, Object?> json) => Draft(
   title: json['title']! as String,
   author: _$AuthorFromJson((json['author']! as Map).cast<String, Object?>()),
   status: Status.values.byName(json['status']! as String),
-  count: json['count']! as int,
+  count: (json['count']! as num).toInt(),
   score: (json['score']! as num).toDouble(),
   published: json['is_published']! as bool,
   messages: [

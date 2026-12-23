@@ -13,13 +13,32 @@ final class PartialJsonParser {
   bool _failed = false;
   Object? _root;
 
+  /// Whether the whole value has been read. Later text adds nothing.
+  bool get isDone => _stack.isEmpty && _root != null;
+
   /// Consumes one delta and returns the current preview, if available.
   Object? add(String delta) {
-    if (_failed) return null;
+    write(delta);
+    return preview();
+  }
+
+  /// Consumes one delta without building a preview.
+  void write(String delta) {
+    if (_failed) return;
     try {
       for (var i = 0; i < delta.length; i++) {
         _consume(delta[i]);
       }
+    } on FormatException {
+      _failed = true;
+    }
+  }
+
+  /// The value read so far, or `null` when there is none or the text is not
+  /// JSON. It costs as much as the part of the value that is still open.
+  Object? preview() {
+    if (_failed) return null;
+    try {
       if (_stack.isEmpty) return _root;
       var child = _previewToken();
       for (final frame in _stack.reversed) {
@@ -67,13 +86,13 @@ final class PartialJsonParser {
         _token.write(c);
         return;
       }
-      _stack.last.commit(jsonDecode(_takeToken()));
+      _stack.last.commit(_literal(_takeToken()));
     }
     if (space) return;
     if (_stack.isEmpty) {
-      if (_root != null || (c != '{' && c != '[')) {
-        throw const FormatException();
-      }
+      // Text after the value, such as a closing code fence, adds nothing.
+      if (_root != null) return;
+      if (c != '{' && c != '[') throw const FormatException();
       _stack.add(_Frame(c));
       return;
     }
@@ -110,7 +129,14 @@ final class PartialJsonParser {
 
   Object? _previewToken() {
     if (_stack.last.needsKey) return _absent;
-    if (_quoted) return _token.toString();
+    if (_quoted) {
+      final text = _token.toString();
+      // An emoji escaped as two halves waits for its second half.
+      final isSplit =
+          text.isNotEmpty &&
+          text.codeUnitAt(text.length - 1) & 0xFC00 == 0xD800;
+      return isSplit ? text.substring(0, text.length - 1) : text;
+    }
     if (_token.isEmpty) return _absent;
     final text = _token.toString();
     if (text == '-') return _absent;
@@ -121,8 +147,16 @@ final class PartialJsonParser {
     }
     // Keep the last complete number while waiting for fractional or
     // exponent digits.
-    return jsonDecode(text.replaceFirst(_unfinishedNumber, ''));
+    return _literal(text.replaceFirst(_unfinishedNumber, ''));
   }
+}
+
+/// Decodes a number, boolean or null. A number too large for a double cannot
+/// be written as JSON again, so it is an error.
+Object? _literal(String text) {
+  final value = jsonDecode(text);
+  if (value is double && !value.isFinite) throw const FormatException();
+  return value;
 }
 
 final _unfinishedNumber = RegExp(r'(?:\.|[eE][+-]?)$');

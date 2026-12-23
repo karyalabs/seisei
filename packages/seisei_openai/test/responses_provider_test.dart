@@ -1,6 +1,8 @@
 @TestOn('vm')
 library;
 
+import 'dart:typed_data';
+
 import 'package:seisei/seisei.dart';
 import 'package:seisei_openai/seisei_openai.dart';
 import 'package:seisei_test/seisei_test.dart';
@@ -76,7 +78,47 @@ void main() {
     );
   });
 
+  test('should send images as input_image parts', () async {
+    server.enqueue(SseReply([_text('a cat'), _completed()]));
+    final png = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10]);
+
+    await provider.generate(
+      GenerationRequest<String>(
+        prompt: 'What is this?',
+        images: [GenerationImage.bytes(png)],
+        decode: (raw) => raw! as String,
+        privacyPolicy: PrivacyPolicy.cloudAllowed,
+      ),
+    );
+
+    expect(server.requests.single.body['input'], [
+      {
+        'role': 'user',
+        'content': [
+          {
+            'type': 'input_image',
+            'image_url': 'data:image/png;base64,iVBORw0KGgo=',
+          },
+          {'type': 'input_text', 'text': 'What is this?'},
+        ],
+      },
+    ]);
+  });
+
   test('should return tool calls and send their results back', () async {
+    const reasoning = {
+      'type': 'reasoning',
+      'id': 'rs_1',
+      'summary': <Object?>[],
+      'encrypted_content': 'opaque',
+    };
+    const call = {
+      'type': 'function_call',
+      'id': 'fc_1',
+      'call_id': 'call_1',
+      'name': 'lookup',
+      'arguments': '{"q":"x"}',
+    };
     const tool = ToolDefinition(
       name: 'lookup',
       description: 'Looks things up.',
@@ -91,6 +133,7 @@ void main() {
     server
       ..enqueue(
         SseReply([
+          const {'type': 'response.output_item.done', 'item': reasoning},
           const {
             'type': 'response.output_item.added',
             'item': {
@@ -105,6 +148,7 @@ void main() {
             'item_id': 'fc_1',
             'delta': '{"q":"x"}',
           },
+          const {'type': 'response.output_item.done', 'item': call},
           _completed(),
         ]),
       )
@@ -123,11 +167,91 @@ void main() {
     );
     expect(answer.value, 'done');
     final input = server.requests.last.body['input']! as List<Object?>;
-    expect(input.last, {
-      'type': 'function_call_output',
+    expect(input.skip(1), [
+      reasoning,
+      call,
+      {'type': 'function_call_output', 'call_id': 'call_1', 'output': 'found'},
+    ]);
+  });
+
+  test('should keep commentary apart from the answer', () async {
+    Map<String, Object?> message(String event, String phase) => {
+      'type': 'response.output_item.$event',
+      'item': {
+        'type': 'message',
+        'id': phase,
+        'role': 'assistant',
+        'phase': phase,
+        'content': <Object?>[],
+      },
+    };
+    const call = {
+      'type': 'function_call',
+      'id': 'fc_1',
       'call_id': 'call_1',
-      'output': 'found',
-    });
+      'name': 'lookup',
+      'arguments': '{}',
+    };
+    server
+      ..enqueue(
+        SseReply([
+          message('added', 'commentary'),
+          {..._text('Working on it.'), 'item_id': 'commentary'},
+          message('done', 'commentary'),
+          message('added', 'final_answer'),
+          {..._text('{"title":"Hi"}'), 'item_id': 'final_answer'},
+          _completed(),
+        ]),
+      )
+      ..enqueue(
+        SseReply([
+          message('done', 'commentary'),
+          const {'type': 'response.output_item.done', 'item': call},
+          _completed(),
+        ]),
+      )
+      ..enqueue(SseReply([_text('{"title":"Hi"}'), _completed()]));
+
+    final chunks = await provider.stream(structured()).toList();
+    expect(chunks.last.value, {'title': 'Hi'});
+
+    // The phase goes back with the reply it labels.
+    final request = structured();
+    final called = await provider.generate(request);
+    await provider.generate(
+      request.appending([
+        GenerationMessage.assistant(toolCalls: called.toolCalls),
+        const GenerationMessage.toolResult(
+          ToolResult(callId: 'call_1', name: 'lookup', content: 'found'),
+        ),
+      ]),
+    );
+    final input = server.requests.last.body['input']! as List<Object?>;
+    expect(input[1], message('done', 'commentary')['item']);
+    expect(input[2], call);
+  });
+
+  test('should not use a tool call the content filter cut off', () async {
+    server.enqueue(
+      SseReply([
+        const {
+          'type': 'response.output_item.done',
+          'item': {
+            'type': 'function_call',
+            'id': 'fc_1',
+            'call_id': 'call_1',
+            'name': 'lookup',
+            'arguments': '{"q":',
+          },
+        },
+        _completed(incomplete: {'reason': 'content_filter'}),
+      ]),
+    );
+
+    await expectLater(
+      provider.generate(structured()),
+      throwsSeiseiError(SeiseiErrorCode.refused),
+    );
   });
 
   test('should fail when the stream ends before completing', () async {
@@ -135,7 +259,7 @@ void main() {
 
     await expectLater(
       provider.generate(structured()),
-      throwsSeiseiError(SeiseiErrorCode.providerUnavailable),
+      throwsSeiseiError(SeiseiErrorCode.network),
     );
   });
 
@@ -143,7 +267,7 @@ void main() {
     final limited = OpenAiResponsesProvider(
       model: 'gpt-test',
       baseUrl: server.baseUrl,
-      retry: const OpenAiRetryPolicy(initialDelay: Duration.zero),
+      retry: const RetryPolicy(initialDelay: Duration.zero),
     );
     addTearDown(limited.close);
     server.enqueue(
@@ -188,6 +312,66 @@ void main() {
       provider.generate(structured()),
       throwsSeiseiError(SeiseiErrorCode.providerUnavailable),
     );
+
+    for (final (event, code) in [
+      (
+        {
+          'type': 'error',
+          'error': {'code': 'context_length_exceeded', 'message': 'Long.'},
+        },
+        SeiseiErrorCode.contextLengthExceeded,
+      ),
+      (
+        {'type': 'error', 'code': 'rate_limit_exceeded', 'message': 'Slow.'},
+        SeiseiErrorCode.rateLimited,
+      ),
+      for (final (reason, code) in [
+        ('invalid_prompt', SeiseiErrorCode.invalidRequest),
+        ('image_too_large', SeiseiErrorCode.invalidRequest),
+        ('data_residency_mismatch', SeiseiErrorCode.invalidRequest),
+        ('image_content_policy_violation', SeiseiErrorCode.refused),
+        ('subscription_sharing_invalid_user', SeiseiErrorCode.unauthorized),
+        ('vector_store_timeout', SeiseiErrorCode.providerUnavailable),
+      ])
+        (
+          {
+            'type': 'response.failed',
+            'response': {
+              'error': {'code': reason, 'message': 'No.'},
+            },
+          },
+          code,
+        ),
+    ]) {
+      server.enqueue(SseReply([event]));
+      await expectLater(
+        provider.generate(structured()),
+        throwsSeiseiError(code),
+      );
+    }
+  });
+
+  test('should leave out what a ChatGPT plan rejects', () {
+    final plan = OpenAiResponsesProvider(model: 'm', usesChatGptPlan: true);
+    addTearDown(plan.close);
+    final request = GenerationRequest<String>.conversation(
+      messages: const [
+        GenerationMessage.system('Be kind.'),
+        GenerationMessage.user('Hi'),
+      ],
+      options: const GenerationOptions(temperature: 0, maxOutputTokens: 9),
+      decode: (raw) => '$raw',
+    );
+
+    final body = plan.requestBody(request);
+
+    expect(body.keys, isNot(contains('temperature')));
+    expect(body.keys, isNot(contains('max_output_tokens')));
+    expect((body['input']! as List).first, {
+      'role': 'developer',
+      'content': 'Be kind.',
+    });
+    expect(provider.requestBody(request), containsPair('temperature', 0));
   });
 
   test('should report truncation when the output limit cuts JSON', () async {

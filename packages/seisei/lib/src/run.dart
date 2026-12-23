@@ -6,18 +6,19 @@ import 'package:seisei/src/error.dart';
 import 'package:seisei/src/message.dart';
 import 'package:seisei/src/provider.dart';
 import 'package:seisei/src/request.dart';
+import 'package:seisei/src/response.dart';
 import 'package:seisei/src/run_event.dart';
 import 'package:seisei/src/tool.dart';
 
 /// The app's answer to an [ApprovalNeeded] event.
 @immutable
-final class Decision {
+final class ApprovalDecision {
   /// Lets the call run.
-  const Decision.approve() : approved = true, reason = null;
+  const ApprovalDecision.approve() : approved = true, reason = null;
 
   /// Refuses the call. The model is told it was denied, with [reason] when
   /// given, and may carry on without it.
-  const Decision.deny({this.reason}) : approved = false;
+  const ApprovalDecision.deny({this.reason}) : approved = false;
 
   /// Whether the call may run.
   final bool approved;
@@ -27,7 +28,7 @@ final class Decision {
 }
 
 /// Decides, from a tool's [Effect], whether a call runs straight away, waits
-/// for the app's [Decision], or is denied without asking.
+/// for the app's [ApprovalDecision], or is denied without asking.
 @immutable
 final class ApprovalPolicy {
   /// Asks before tools whose effect is in [ask], denies tools whose effect
@@ -80,16 +81,17 @@ final class Run<T> {
   /// Starts a run of [request] with [tools] on [_provider]. Most apps call
   /// `SeiseiClient.run` instead.
   ///
-  /// Each tool call is checked against [approve] first. A run that is still
+  /// Each tool call is checked against [approval] first. A run that is still
   /// calling tools after [maxSteps] generations fails with
-  /// [SeiseiErrorCode.toolStepLimitExceeded].
+  /// [SeiseiErrorCode.toolStepLimitExceeded]. [request] must not carry tool
+  /// definitions of its own, since the run could not answer calls to them.
   Run({
     required this._provider,
     required GenerationRequest<T> request,
     List<Tool<Object?, Object?>> tools = const [],
-    ApprovalPolicy approve = ApprovalPolicy.standard,
+    ApprovalPolicy approval = ApprovalPolicy.standard,
     int maxSteps = 8,
-  }) : _policy = approve,
+  }) : _policy = approval,
        _maxSteps = maxSteps,
        _tools = {for (final tool in tools) tool.name: tool} {
     if (maxSteps < 1) {
@@ -102,14 +104,19 @@ final class Run<T> {
         'Tool names must be unique.',
       );
     }
+    if (request.tools.isNotEmpty) {
+      throw ArgumentError.value(
+        [for (final tool in request.tools) tool.name],
+        'request.tools',
+        'Pass tools with handlers as `tools:` instead.',
+      );
+    }
     if (request.cancellation case final outer?) {
+      if (outer.isCancelled) _cancellation.cancel();
       unawaited(outer.whenCancelled.then((_) => cancel()));
     }
     _request = request.copyWith(
-      tools: [
-        ...request.tools,
-        for (final tool in tools) tool.definition,
-      ],
+      tools: [for (final tool in tools) tool.definition],
       cancellation: _cancellation,
     );
     // The run reports failure through events and [result]; an app that only
@@ -125,9 +132,11 @@ final class Run<T> {
   late GenerationRequest<T> _request;
 
   final _cancellation = CancellationToken();
+  late final _abort = GenerationAbort(cancellation: _cancellation);
   final _result = Completer<T>();
   final _events = <RunEvent>[];
-  final _pending = <String, Completer<Decision>>{};
+  final _pending =
+      <String, ({ToolCall call, Completer<ApprovalDecision> decision})>{};
   var _changed = Completer<void>();
 
   /// Every event so far, then each new one until the run ends.
@@ -156,27 +165,33 @@ final class Run<T> {
   /// The run so far, ready to save as JSON or replay in a test.
   RunLog get log => RunLog(List.of(_events));
 
-  /// Calls waiting for [decide], by call id.
-  Set<String> get pendingApprovals => Set.unmodifiable(_pending.keys);
+  /// Calls waiting for [decide], oldest first.
+  List<ToolCall> get pendingApprovals =>
+      List.unmodifiable([for (final waiting in _pending.values) waiting.call]);
 
   /// Answers the [ApprovalNeeded] event for [callId].
   ///
-  /// Throws a [StateError] when no call with that id is waiting.
-  void decide(String callId, Decision decision) {
+  /// Returns whether the call was still waiting. It no longer is when the
+  /// run was cancelled while the user was deciding.
+  bool decide(String callId, ApprovalDecision decision) {
     final pending = _pending.remove(callId);
-    if (pending == null) {
-      throw StateError('No tool call "$callId" is waiting for approval.');
-    }
-    pending.complete(decision);
+    if (pending == null) return false;
+    pending.decision.complete(decision);
+    return true;
   }
 
-  /// Stops the run. It fails with [SeiseiErrorCode.cancelled]. Does nothing
-  /// once the run is done.
+  /// Stops the run. It fails with [SeiseiErrorCode.cancelled], and no tool
+  /// starts after this. Does nothing once the run is done.
+  ///
+  /// A tool handler that is already running cannot be interrupted: the run
+  /// ends without waiting for it, and its result is dropped.
   void cancel() {
     if (isDone) return;
     _cancellation.cancel();
     for (final pending in _pending.values) {
-      pending.complete(const Decision.deny(reason: 'cancelled'));
+      pending.decision.complete(
+        const ApprovalDecision.deny(reason: 'cancelled'),
+      );
     }
     _pending.clear();
   }
@@ -194,7 +209,16 @@ final class Run<T> {
       for (var step = 1; ; step++) {
         final reply = await _generate(step);
         if (reply.toolCalls.isEmpty) {
-          _finish(RunFinished(output: reply.output), reply.value as T);
+          final value = reply.value;
+          if (!reply.isComplete || value is! T) {
+            throw SeiseiException(
+              SeiseiErrorCode.decodeFailed,
+              'The provider ended the reply without a $T value.',
+              source: reply.output,
+            );
+          }
+          _throwIfCancelled();
+          _finish(RunFinished(output: reply.output), value);
           return;
         }
         if (step >= _maxSteps) {
@@ -204,10 +228,18 @@ final class Run<T> {
             source: reply.toolCalls,
           );
         }
+        if (reply.finishReason == FinishReason.length) {
+          throw SeiseiException(
+            SeiseiErrorCode.truncated,
+            'The reply hit the output token limit while calling tools, so '
+            'the calls may be incomplete.',
+            source: reply.toolCalls,
+          );
+        }
         final results = <GenerationMessage>[];
         for (final call in reply.toolCalls) {
-          final result = await _runTool(step, call);
           _throwIfCancelled();
+          final result = await _runTool(step, call);
           results.add(GenerationMessage.toolResult(result));
         }
         _request = _request.appending([
@@ -220,10 +252,12 @@ final class Run<T> {
       }
     } on SeiseiException catch (error) {
       _fail(error);
-    } on Exception catch (error) {
+    } on Object catch (error) {
+      // Errors too: a run that never ends is worse than one that reports a
+      // bug in a provider.
       _fail(
         SeiseiException(
-          SeiseiErrorCode.providerUnavailable,
+          SeiseiErrorCode.unknown,
           '$error',
           source: error,
         ),
@@ -234,34 +268,47 @@ final class Run<T> {
   Future<_StepReply> _generate(int step) async {
     _throwIfCancelled();
     Object? output;
-    final request = _request.copyWith(
-      decode: (raw) {
-        output = raw;
-        return _request.decode(raw);
-      },
-    );
+    final request = _request.tapDecode((raw) => output = raw);
     final text = StringBuffer();
     var toolCalls = const <ToolCall>[];
-    Object? value;
-    await for (final chunk in _provider.stream(request)) {
-      if (chunk.delta case final delta? when delta.isNotEmpty) {
-        text.write(delta);
-        _emit(TextDelta(step: step, text: delta));
+    GenerationChunk<T>? last;
+    final chunks = StreamIterator(_provider.stream(request));
+    try {
+      while (await _abort.guard(chunks.moveNext())) {
+        final chunk = chunks.current;
+        if (chunk.delta case final delta? when delta.isNotEmpty) {
+          text.write(delta);
+          _emit(TextDelta(step: step, text: delta));
+        }
+        if (chunk.outputOps.isNotEmpty) {
+          _emit(OutputPatch(step: step, ops: chunk.outputOps));
+        }
+        if (chunk.isDone) last = chunk;
       }
-      if (chunk.outputOps.isNotEmpty) {
-        _emit(OutputPatch(step: step, ops: chunk.outputOps));
-      }
-      if (chunk.isDone) {
-        toolCalls = chunk.toolCalls;
-        value = chunk.value;
-      }
+    } finally {
+      // Not awaited: a provider that ignores the token may never finish.
+      chunks.cancel().ignore();
     }
-    _emit(StepFinished(step: step, toolCalls: toolCalls, output: output));
+    toolCalls = last?.toolCalls ?? toolCalls;
+    // Not an answer: a preview the model gave up on, or text beside the calls,
+    // which the events already have as deltas.
+    if (toolCalls.isNotEmpty) output = null;
+    _emit(
+      StepFinished(
+        step: step,
+        toolCalls: toolCalls,
+        output: output,
+        finishReason: last?.finishReason,
+        usage: last?.usage,
+      ),
+    );
     return _StepReply(
       text: text.toString(),
       toolCalls: toolCalls,
-      value: value,
+      value: last?.value,
       output: output,
+      isComplete: last != null,
+      finishReason: last?.finishReason,
     );
   }
 
@@ -278,6 +325,11 @@ final class Run<T> {
       return result;
     }
     _emit(ToolRequested(step: step, call: call, effect: tool.effect));
+    // Nobody should be asked to approve a call that cannot run.
+    if (tool.check(call) case final error?) {
+      _emit(ToolFinished(step: step, result: error));
+      return error;
+    }
 
     final decision = await _approve(step, call, tool.effect);
     if (decision != null) {
@@ -290,8 +342,10 @@ final class Run<T> {
         ),
       );
     }
+    // Again: a listener may cancel while the approval is being recorded.
+    _throwIfCancelled();
     final result = decision == null || decision.approved
-        ? await tool.invoke(call)
+        ? await _abort.guard(tool.invoke(call))
         : ToolResult(
             callId: call.id,
             name: call.name,
@@ -306,15 +360,22 @@ final class Run<T> {
   }
 
   /// Returns `null` when the call needs no decision.
-  Future<Decision?> _approve(int step, ToolCall call, Effect effect) async {
+  Future<ApprovalDecision?> _approve(
+    int step,
+    ToolCall call,
+    Effect effect,
+  ) async {
+    _throwIfCancelled();
     if (_policy.deny.contains(effect)) {
-      return const Decision.deny(reason: 'not allowed by policy');
+      return const ApprovalDecision.deny(reason: 'not allowed by policy');
     }
     if (!_policy.ask.contains(effect)) return null;
-    final decision = Completer<Decision>();
-    _pending[call.id] = decision;
+    final decision = Completer<ApprovalDecision>();
+    _pending[call.id] = (call: call, decision: decision);
     _emit(ApprovalNeeded(step: step, call: call, effect: effect));
-    return decision.future;
+    final answer = await decision.future;
+    _throwIfCancelled();
+    return answer;
   }
 
   void _throwIfCancelled() {
@@ -332,8 +393,24 @@ final class Run<T> {
     _changed.complete();
   }
 
-  void _fail(SeiseiException error) {
-    _emit(RunFailed(code: error.code, message: error.message));
+  void _fail(SeiseiException cause) {
+    // Whatever stopped first, the app asked for this.
+    final error =
+        _cancellation.isCancelled && cause.code != SeiseiErrorCode.cancelled
+        ? SeiseiException(
+            SeiseiErrorCode.cancelled,
+            'The run was cancelled.',
+            source: cause,
+          )
+        : cause;
+    _emit(
+      RunFailed(
+        code: error.code,
+        message: error.message,
+        isQuota: error is RateLimitedException && error.isQuota,
+        retryAfter: error.retryAfter,
+      ),
+    );
     _result.completeError(error);
     _changed.complete();
   }
@@ -345,10 +422,16 @@ final class _StepReply {
     required this.toolCalls,
     required this.value,
     required this.output,
+    required this.isComplete,
+    required this.finishReason,
   });
 
   final String text;
   final List<ToolCall> toolCalls;
   final Object? value;
   final Object? output;
+
+  /// Whether the provider sent a final chunk.
+  final bool isComplete;
+  final FinishReason? finishReason;
 }

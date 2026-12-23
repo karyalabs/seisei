@@ -1,3 +1,8 @@
+## Unreleased
+
+- The objects in `TagflowOutput.schema` have names (`Paragraph`, `List`,
+  `ListItem`, `Code`, `Span`), so the schema works on Apple Foundation Models.
+
 ## 0.3.0-dev.0
 
 - The `seisei_tagflow` name returns, as the bridge from Seisei model output

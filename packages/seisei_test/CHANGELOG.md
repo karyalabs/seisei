@@ -1,8 +1,25 @@
 ## Unreleased
 
+- `ReplayProvider` keeps a recorded failure's `isQuota` and `retryAfter`, and
+  `replayRun` stops a cancelled run where the recorded one stopped.
+- **Breaking:** `FakeProvider` and `ScriptedProvider` refuse what a real provider
+  refuses: any request while unavailable, `stream` without the `streaming`
+  capability, and, without `onDeviceInference`, a request that may not leave the
+  device. `ScriptedProvider` has `onDeviceInference` by default.
+- `ScriptedReply.value` and `ScriptedReply.toolCalls` take the token `usage` to
+  report.
+- `ReplayProvider` and `replayRun` reproduce a run that failed or was cancelled,
+  and answer repeated call ids in the recorded order. `ReplayProvider.generate`
+  keeps the finish reason and usage.
+- `testProviderErrorConformance` now fails when a router does fall back after a
+  cancellation.
+- **Breaking:** `FakeProvider` and `ScriptedProvider` check scripted values
+  against the request's `schema`, as real providers do, and report a decoder
+  that throws as `decodeFailed`.
+- `replayRun` answers approvals with `ApprovalDecision`.
 - **Breaking:** `ReplayProvider` replays `OutputPatch.ops` as
   `GenerationChunk.outputOps`.
-- **Breaking:** the Dart SDK lower bound is now `3.11.0`, the floor of the
+- **Breaking:** the Dart SDK lower bound is now `3.14.0`, the floor of the
   shared `kiso` package.
 - Add `ReplayProvider` and `replayRun`, which replay a saved `RunLog` with
   no model and no network.
@@ -13,7 +30,7 @@
 changes listed under it too.
 
 - Add a getting-started section to the README, and tests for every fake
-  and matcher. ([#34](https://github.com/devaryakjha/seisei/issues/34))
+  and matcher. ([#34](https://github.com/karyalabs/seisei/issues/34))
 - Add `ScriptedProvider` and `ScriptedReply` for multi-step tests: tool
   calls, errors before or after the first streamed chunk, and a record of
   every request.
@@ -21,7 +38,7 @@ changes listed under it too.
 - Add `testProviderErrorConformance`, shared timeout and cancellation
   tests for provider packages, and the `isSeiseiError` and
   `throwsSeiseiError` matchers. `package:test` is now a regular dependency.
-  ([#27](https://github.com/devaryakjha/seisei/issues/27), [#28](https://github.com/devaryakjha/seisei/issues/28))
+  ([#27](https://github.com/karyalabs/seisei/issues/27), [#28](https://github.com/karyalabs/seisei/issues/28))
 - `ScriptedReply.hang()`, and `ScriptedProvider` honours `timeout` and
   `cancellation`.
 

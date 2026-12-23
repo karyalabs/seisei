@@ -1,5 +1,9 @@
+import 'dart:typed_data';
+
 import 'package:seisei/seisei.dart';
 import 'package:test/test.dart';
+
+final _png = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10, 0]);
 
 const _schema = ObjectSchema(
   name: 'Draft',
@@ -9,17 +13,12 @@ const _schema = ObjectSchema(
 void main() {
   group('GenerationRequest', () {
     test('should hold a single user message for a prompt', () {
-      final request = GenerationRequest<String>(
-        prompt: 'Hello',
-        decode: (raw) => raw! as String,
-      );
+      final request = GenerationRequest.text('Hello');
 
       expect(request.messages, [const GenerationMessage.user('Hello')]);
       expect(request.prompt, 'Hello');
       expect(request.isMultiTurn, isFalse);
-      expect(request.requiredCapabilities, {
-        ModelCapability.structuredGeneration,
-      });
+      expect(request.requiredCapabilities, isEmpty);
     });
 
     test('should reject an empty conversation', () {
@@ -115,6 +114,64 @@ void main() {
             SeiseiErrorCode.decodeFailed,
           ),
         ),
+      );
+    });
+  });
+
+  group('GenerationImage', () {
+    test('should detect the type of each supported image format', () {
+      final cases = {
+        'image/png': _png,
+        'image/jpeg': [0xFF, 0xD8, 0xFF, 0xE0],
+        'image/gif': 'GIF89a'.codeUnits,
+        'image/webp': 'RIFF\x00\x00\x00\x00WEBPVP8 '.codeUnits,
+      };
+      for (final MapEntry(key: type, value: bytes) in cases.entries) {
+        final image = GenerationImage.bytes(Uint8List.fromList(bytes));
+        expect(image.mimeType, type);
+      }
+    });
+
+    test('should reject images providers cannot read', () {
+      final cases = <String, GenerationImage Function()>{
+        'empty': () => GenerationImage.bytes(Uint8List(0)),
+        'unknown': () => GenerationImage.bytes(Uint8List.fromList([1, 2])),
+        'unsupported': () => GenerationImage.bytes(
+          Uint8List.fromList([1, 2]),
+          mimeType: 'image/tiff',
+        ),
+        'mismatch': () => GenerationImage.bytes(_png, mimeType: 'image/jpeg'),
+        'http': () => GenerationImage.url(Uri.parse('http://a.test/x.png')),
+      };
+      for (final MapEntry(key: name, value: create) in cases.entries) {
+        expect(create, throwsArgumentError, reason: name);
+      }
+    });
+
+    test('should decode a data URL into bytes', () {
+      final url = Uri.dataFromBytes(_png, mimeType: 'image/png');
+
+      final image = GenerationImage.url(url);
+
+      expect(image, GenerationImage.bytes(_png));
+      expect(image.dataUrl, startsWith('data:image/png;base64,'));
+    });
+
+    test('should require image input and keep images on a new prompt', () {
+      final image = GenerationImage.bytes(_png);
+      final request = GenerationRequest<String>(
+        prompt: 'Describe it',
+        images: [image],
+        decode: (raw) => '$raw',
+      );
+
+      expect(
+        request.requiredCapabilities,
+        contains(ModelCapability.imageInput),
+      );
+      expect(
+        request.copyWith(prompt: 'And the colors?').messages.single,
+        GenerationMessage.user('And the colors?', images: [image]),
       );
     });
   });

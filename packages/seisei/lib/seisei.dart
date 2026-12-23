@@ -31,16 +31,20 @@ export 'package:kiso/kiso.dart'
         applyValueOps,
         diffJson;
 
-export 'src/cancellation.dart';
+export 'src/cancellation.dart' show CancellationToken;
 export 'src/capability.dart';
 export 'src/client.dart';
+export 'src/conversation.dart';
+export 'src/emulated_tools.dart';
 export 'src/error.dart';
 export 'src/message.dart';
+export 'src/observe.dart';
 export 'src/output.dart';
 export 'src/provider.dart';
 export 'src/request.dart';
 export 'src/response.dart';
-export 'src/router.dart';
+export 'src/retry.dart';
+export 'src/router.dart' hide isRouter;
 export 'src/run.dart';
 export 'src/run_event.dart';
 export 'src/schema_annotations.dart';

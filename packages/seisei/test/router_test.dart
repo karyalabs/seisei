@@ -11,7 +11,7 @@ final Set<ModelCapability> _cloud = {ModelCapability.structuredGeneration};
 
 void main() {
   test('falls back to the first capable provider', () async {
-    final router = SeiseiRouter([
+    const router = SeiseiRouter([
       FakeProvider(
         id: 'plain',
         capabilities: {ModelCapability.structuredGeneration},
@@ -42,7 +42,7 @@ void main() {
   });
 
   test('rejects cloud provider for on-device-only privacy policy', () async {
-    final router = SeiseiRouter([
+    const router = SeiseiRouter([
       FakeProvider(
         id: 'cloud',
         capabilities: {ModelCapability.structuredGeneration},
@@ -236,6 +236,35 @@ void main() {
     });
   });
 
+  test('should skip providers that cannot see images', () async {
+    const router = SeiseiRouter([
+      FakeProvider(
+        id: 'text',
+        capabilities: {ModelCapability.structuredGeneration},
+        rawValue: 'blind',
+      ),
+      FakeProvider(
+        id: 'vision',
+        capabilities: {
+          ModelCapability.structuredGeneration,
+          ModelCapability.imageInput,
+        },
+        rawValue: 'a cat',
+      ),
+    ]);
+
+    final response = await router.generate(
+      GenerationRequest<String>(
+        prompt: 'What is this?',
+        images: [GenerationImage.url(Uri.parse('https://a.test/cat.png'))],
+        decode: (raw) => raw! as String,
+        privacyPolicy: PrivacyPolicy.cloudAllowed,
+      ),
+    );
+
+    expect(response.providerId, 'vision');
+  });
+
   test('should explain every rejection when no provider fits', () async {
     final router = SeiseiRouter([
       _RecordingProvider(
@@ -263,6 +292,63 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('should report a failed attempt rather than a later skip', () async {
+    final router = SeiseiRouter([
+      ScriptedProvider(
+        id: 'cloud',
+        replies: const [
+          ScriptedReply.error(RateLimitedException('Slow down.')),
+        ],
+      ),
+      const FakeProvider(
+        id: 'offline',
+        available: false,
+        capabilities: {},
+        rawValue: null,
+      ),
+    ]);
+
+    await expectLater(
+      router.generate(_request(privacyPolicy: PrivacyPolicy.cloudAllowed)),
+      throwsSeiseiError(SeiseiErrorCode.rateLimited),
+    );
+  });
+
+  test('should reach the on-device providers of a nested router', () async {
+    final router = SeiseiRouter([
+      SeiseiRouter([
+        FakeProvider(
+          id: 'cloud',
+          capabilities: _cloud,
+          rawValue: const {'title': 'Cloud'},
+        ),
+        FakeProvider(
+          id: 'device',
+          capabilities: _onDevice,
+          rawValue: const {'title': 'Device'},
+        ),
+      ], allowCloudFallback: true).observe((_) {}),
+    ]);
+
+    final response = await router.generate(
+      _request(),
+    );
+    expect(response.providerId, 'device');
+  });
+
+  test('should skip a provider that cannot even be asked', () async {
+    final router = SeiseiRouter([
+      const _MissingPlugin(),
+      FakeProvider(
+        id: 'device',
+        capabilities: _onDevice,
+        rawValue: const {'title': 'Device'},
+      ),
+    ]);
+
+    expect((await router.generate(_request())).providerId, 'device');
   });
 }
 
@@ -334,4 +420,24 @@ final class _Draft {
   }
 
   final String title;
+}
+
+/// Throws as a plugin does on a platform it does not support.
+final class _MissingPlugin implements SeiseiProvider {
+  const _MissingPlugin();
+
+  @override
+  String get id => 'missing';
+
+  @override
+  Future<ProviderAvailability> availability() =>
+      throw UnsupportedError('No plugin.');
+
+  @override
+  Future<GenerationResponse<T>> generate<T>(GenerationRequest<T> request) =>
+      throw UnimplementedError();
+
+  @override
+  Stream<GenerationChunk<T>> stream<T>(GenerationRequest<T> request) =>
+      throw UnimplementedError();
 }

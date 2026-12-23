@@ -1,4 +1,5 @@
 import 'package:kiso/kiso.dart';
+import 'package:meta/meta.dart';
 import 'package:seisei/src/cancellation.dart';
 import 'package:seisei/src/capability.dart';
 import 'package:seisei/src/error.dart';
@@ -18,10 +19,12 @@ typedef GenerationDecoder<T> = T Function(Object? rawValue);
 /// ignoring it. [requiredCapabilities] lists what a provider needs to serve
 /// the request, so a `SeiseiRouter` can skip providers that cannot.
 final class GenerationRequest<T> {
-  /// Creates a single-turn request for [prompt].
+  /// Creates a single-turn request for [prompt] and the [images] it refers
+  /// to, if any.
   GenerationRequest({
     required String prompt,
     required GenerationDecoder<T> decode,
+    List<GenerationImage> images = const [],
     String? instructions,
     ObjectSchema? schema,
     GenerationOptions options = const GenerationOptions(),
@@ -32,7 +35,7 @@ final class GenerationRequest<T> {
     Duration? timeout,
     CancellationToken? cancellation,
   }) : this.conversation(
-         messages: [GenerationMessage.user(prompt)],
+         messages: [GenerationMessage.user(prompt, images: images)],
          decode: decode,
          instructions: instructions,
          schema: schema,
@@ -58,19 +61,24 @@ final class GenerationRequest<T> {
     this.options = const GenerationOptions(),
     Set<ModelCapability>? capabilities,
     this.privacyPolicy = PrivacyPolicy.onDevicePreferred,
-    this.tools = const [],
-    this.metadata = const {},
+    List<ToolDefinition> tools = const [],
+    Map<String, Object?> metadata = const {},
     this.timeout,
     this.cancellation,
-  }) : messages = List.unmodifiable(messages),
-       capabilities = capabilities ?? {ModelCapability.structuredGeneration} {
+  }) : messages = List.unmodifiable([
+         for (final message in messages) message.snapshot(),
+       ]),
+       tools = List.unmodifiable(tools),
+       metadata = Map.unmodifiable(metadata),
+       capabilities = Set.unmodifiable(capabilities ?? const {}) {
     if (messages.isEmpty) {
       throw ArgumentError.value(messages, 'messages', 'Must not be empty.');
     }
   }
 
   /// Creates a single-turn request whose reply must match [schema], decoded
-  /// with [fromJson].
+  /// with [fromJson]. Pass [images] to extract data from pictures, such as
+  /// the total on a photo of a receipt.
   ///
   /// The provider validates the reply against [schema] before [fromJson]
   /// runs. A reply that is not a JSON object fails with a [SeiseiException]
@@ -79,6 +87,7 @@ final class GenerationRequest<T> {
     required String prompt,
     required ObjectSchema schema,
     required T Function(Map<String, Object?> json) fromJson,
+    List<GenerationImage> images = const [],
     String? instructions,
     GenerationOptions options = const GenerationOptions(),
     PrivacyPolicy privacyPolicy = PrivacyPolicy.onDevicePreferred,
@@ -89,6 +98,7 @@ final class GenerationRequest<T> {
   }) {
     return GenerationRequest<T>(
       prompt: prompt,
+      images: images,
       schema: schema,
       decode: (rawValue) {
         if (rawValue is! Map) {
@@ -109,6 +119,51 @@ final class GenerationRequest<T> {
       cancellation: cancellation,
     );
   }
+
+  /// Creates a single-turn request answered in text.
+  ///
+  /// ```dart
+  /// final reply = await client.generate(
+  ///   GenerationRequest.text('Name three uses for a paper clip.'),
+  /// );
+  /// print(reply.value);
+  /// ```
+  static GenerationRequest<String> text(
+    String prompt, {
+    List<GenerationImage> images = const [],
+    String? instructions,
+    GenerationOptions options = const GenerationOptions(),
+    PrivacyPolicy privacyPolicy = PrivacyPolicy.onDevicePreferred,
+    List<ToolDefinition> tools = const [],
+    Map<String, Object?> metadata = const {},
+    Duration? timeout,
+    CancellationToken? cancellation,
+  }) {
+    return GenerationRequest<String>(
+      prompt: prompt,
+      images: images,
+      decode: decodeAsText,
+      instructions: instructions,
+      options: options,
+      privacyPolicy: privacyPolicy,
+      tools: tools,
+      metadata: metadata,
+      timeout: timeout,
+      cancellation: cancellation,
+    );
+  }
+
+  /// A [GenerationDecoder] for free-form text replies. An empty reply reads
+  /// as an empty string.
+  static String decodeAsText(Object? raw) => switch (raw) {
+    final String text => text,
+    null => '',
+    _ => throw SeiseiException(
+      SeiseiErrorCode.decodeFailed,
+      'Expected a text reply.',
+      source: raw,
+    ),
+  };
 
   /// The conversation, oldest message first. Never empty.
   final List<GenerationMessage> messages;
@@ -143,6 +198,9 @@ final class GenerationRequest<T> {
 
   /// Longest the whole request may take, including a stream. Past it the
   /// provider stops the request and fails with [SeiseiErrorCode.timeout].
+  ///
+  /// A `SeiseiRouter` gives each provider it tries the full time, and a `Run`
+  /// gives it to each generation.
   final Duration? timeout;
 
   /// Cancels the request. The provider stops it and fails with
@@ -168,8 +226,12 @@ final class GenerationRequest<T> {
         1;
   }
 
+  /// Whether any message carries images.
+  bool get hasImages => messages.any((message) => message.images.isNotEmpty);
+
   /// Every capability a provider needs to serve this request: [capabilities]
   /// plus the ones implied by [schema], [tools], a multi-turn conversation,
+  /// images ([ModelCapability.imageInput]),
   /// [GenerationOptions.stopSequences] and [GenerationOptions.seed].
   Set<ModelCapability> get requiredCapabilities {
     return {
@@ -177,6 +239,7 @@ final class GenerationRequest<T> {
       if (schema != null) ModelCapability.structuredGeneration,
       if (tools.isNotEmpty) ModelCapability.toolCalling,
       if (isMultiTurn) ModelCapability.multiTurn,
+      if (hasImages) ModelCapability.imageInput,
       if (options.stopSequences.isNotEmpty) ModelCapability.stopSequences,
       if (options.seed != null) ModelCapability.seed,
     };
@@ -184,8 +247,9 @@ final class GenerationRequest<T> {
 
   /// Returns a copy of this request with the given fields replaced.
   ///
-  /// [prompt] replaces the text of the last user message. Set [clearSchema]
-  /// or [clearInstructions] to remove those fields.
+  /// [prompt] replaces the text of the last user message and keeps its
+  /// images. Set [clearSchema], [clearInstructions], [clearTimeout] or
+  /// [clearCancellation] to remove those fields.
   GenerationRequest<T> copyWith({
     String? prompt,
     List<GenerationMessage>? messages,
@@ -200,7 +264,9 @@ final class GenerationRequest<T> {
     Map<String, Object?>? metadata,
     GenerationDecoder<T>? decode,
     Duration? timeout,
+    bool clearTimeout = false,
     CancellationToken? cancellation,
+    bool clearCancellation = false,
   }) {
     var nextMessages = messages ?? this.messages;
     if (prompt != null) {
@@ -209,7 +275,10 @@ final class GenerationRequest<T> {
       );
       nextMessages = [
         if (index < 0) ...nextMessages else ...nextMessages.take(index),
-        GenerationMessage.user(prompt),
+        GenerationMessage.user(
+          prompt,
+          images: index < 0 ? const [] : nextMessages[index].images,
+        ),
         if (index >= 0) ...nextMessages.skip(index + 1),
       ];
     }
@@ -225,8 +294,24 @@ final class GenerationRequest<T> {
       privacyPolicy: privacyPolicy ?? this.privacyPolicy,
       tools: tools ?? this.tools,
       metadata: metadata ?? this.metadata,
-      timeout: timeout ?? this.timeout,
-      cancellation: cancellation ?? this.cancellation,
+      timeout: clearTimeout ? null : timeout ?? this.timeout,
+      cancellation: clearCancellation
+          ? null
+          : cancellation ?? this.cancellation,
+    );
+  }
+
+  /// A copy that hands every raw value to [onRaw] before decoding it.
+  ///
+  /// Written here, where `T` is the type the request was made with. A caller
+  /// may only know it as a supertype, such as `Object?`.
+  @internal
+  GenerationRequest<T> tapDecode(void Function(Object? raw) onRaw) {
+    return copyWith(
+      decode: (raw) {
+        onRaw(raw);
+        return decode(raw);
+      },
     );
   }
 

@@ -8,7 +8,7 @@ Future<void> main() async {
     name: 'Summary',
     required: {'text': StringSchema()},
   );
-  final provider = FakeProvider(
+  const provider = FakeProvider(
     id: 'offline',
     capabilities: {
       ModelCapability.structuredGeneration,
@@ -18,7 +18,7 @@ Future<void> main() async {
       'text': 'Seisei defines typed, testable generation contracts for Dart.',
     },
   );
-  final client = SeiseiClient(provider: provider);
+  const client = SeiseiClient(provider: provider);
 
   final response = await client.generate(
     GenerationRequest<_Summary>(
@@ -29,6 +29,42 @@ Future<void> main() async {
   );
 
   stdout.writeln(response.value.text);
+
+  await _conversation();
+}
+
+/// A two-turn chat with a tool, saved and restored, on a scripted model.
+Future<void> _conversation() async {
+  final clock = Tool<Object?, String>(
+    name: 'clock',
+    description: 'The current time.',
+    input: const ObjectSchema(),
+    decode: (_) => null,
+    effect: Effect.read,
+    handler: (_) => '09:30',
+  );
+  final client = SeiseiClient(
+    provider: ScriptedProvider(
+      id: 'offline-chat',
+      replies: [
+        const ScriptedReply.toolCalls([ToolCall(id: 'c1', name: 'clock')]),
+        const ScriptedReply.value('It is 09:30.'),
+        const ScriptedReply.value('You are welcome.'),
+      ],
+    ),
+  );
+  final chat = Conversation(client, tools: [clock]);
+  stdout.writeln(await chat.send('What time is it?').result);
+
+  final restored = Conversation.fromJson(chat.toJson(), client);
+  await restored.send('Thanks!').result;
+  for (final message in restored.history) {
+    final content =
+        message.text ??
+        message.toolResult?.contentText ??
+        'calls ${message.toolCalls.map((call) => call.name).join(', ')}';
+    stdout.writeln('  ${message.role.name}: $content');
+  }
 }
 
 final class _Summary {

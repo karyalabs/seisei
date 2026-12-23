@@ -49,8 +49,12 @@ Apple's current developer material says App Intents expose app actions and data 
   with `x-seisei-app-intent-kind: entity`, and string entity schemas can opt
   into host-backed `EntityStringQuery` wrappers with
   `x-seisei-app-intent-query: host`.
+  An app can have one `AppShortcutsProvider` with ten shortcuts, so
+  `sourceForShortcuts` writes a single provider for every action.
 - `AppleAppIntentManifest` and `generate_apple_intents`: a repeatable
-  manifest-driven source generation path for host projects.
+  manifest-driven source generation path for host projects. The files compile
+  together, so an enum that several actions use is declared once and two
+  types with one name are an error. `toolOnly` actions are rejected.
 
 The package depends on `seisei` only.
 

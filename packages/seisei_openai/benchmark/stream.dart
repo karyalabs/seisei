@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:seisei/provider.dart';
 import 'package:seisei/seisei.dart';
-import 'package:seisei_openai/src/partial_json.dart';
 
 void main() {
   final rows = [

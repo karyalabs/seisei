@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:seisei/seisei.dart';
@@ -58,7 +59,7 @@ void main() {
       await for (final event in run.events) {
         if (event is ApprovalNeeded) {
           expect(_saved, isEmpty);
-          run.decide(event.call.id, const Decision.approve());
+          run.decide(event.call.id, const ApprovalDecision.approve());
         }
       }
 
@@ -94,7 +95,7 @@ void main() {
     final run = SeiseiClient(provider: provider).run(
       _request(),
       tools: [_weather, _save],
-      approve: const ApprovalPolicy(deny: {Effect.write}),
+      approval: const ApprovalPolicy(deny: {Effect.write}),
     );
 
     expect(await run.result, 'Okay.');
@@ -150,6 +151,37 @@ void main() {
     expect(waiting.log.events.last, isA<RunFailed>());
   });
 
+  test('should survive errors thrown by tools and decoders', () async {
+    final run =
+        SeiseiClient(
+          provider: ScriptedProvider(
+            id: 'model',
+            replies: [
+              ScriptedReply.toolCalls([_call('a', 'broken')]),
+              const ScriptedReply.value(42),
+            ],
+          ),
+        ).run(
+          _request(),
+          tools: [
+            Tool.json(
+              name: 'broken',
+              description: 'Throws an Error, not an Exception.',
+              effect: Effect.read,
+              handler: (_) => throw StateError('bug'),
+            ),
+          ],
+        );
+
+    await expectLater(
+      run.result,
+      throwsSeiseiError(SeiseiErrorCode.decodeFailed),
+    );
+    final result = run.log.events.whereType<ToolFinished>().single.result;
+    expect(result.isError, isTrue);
+    expect(result.contentText, contains('bug'));
+  });
+
   test('should round-trip a run log through JSON', () async {
     final run = SeiseiClient(
       provider: ScriptedProvider(
@@ -184,4 +216,220 @@ void main() {
       throwsA(isA<DecodeException>().having((e) => e.path, 'path', '/type')),
     );
   });
+
+  test('should not start a tool once the run is cancelled', () async {
+    // The text and the call arrive together, so the app cancels in between.
+    final run = SeiseiClient(
+      provider: _OneChunkProvider(
+        GenerationChunk(
+          providerId: 'model',
+          delta: 'Saving.',
+          toolCalls: [_call('b', 'save')],
+          isDone: true,
+        ),
+      ),
+    ).run(_request(), tools: [_save], approval: ApprovalPolicy.allowAll);
+    run.events.listen((event) {
+      if (event is TextDelta) run.cancel();
+    });
+
+    await expectLater(run.result, throwsSeiseiError(SeiseiErrorCode.cancelled));
+    expect(_saved, isEmpty);
+  });
+
+  test('should end at once when cancelled during a stuck tool', () async {
+    final started = Completer<void>();
+    final run =
+        SeiseiClient(
+          provider: ScriptedProvider(
+            id: 'model',
+            replies: [
+              ScriptedReply.toolCalls([_call('a', 'stuck')]),
+            ],
+          ),
+        ).run(
+          _request(),
+          tools: [
+            Tool.json(
+              name: 'stuck',
+              description: 'Never returns.',
+              effect: Effect.read,
+              handler: (_) {
+                started.complete();
+                return Completer<Object?>().future;
+              },
+            ),
+          ],
+        );
+    await started.future;
+    run.cancel();
+
+    await expectLater(run.result, throwsSeiseiError(SeiseiErrorCode.cancelled));
+    expect(run.decide('a', const ApprovalDecision.approve()), isFalse);
+  });
+
+  test('should not run tool calls from a reply that was cut off', () async {
+    final run = SeiseiClient(
+      provider: _OneChunkProvider(
+        GenerationChunk(
+          providerId: 'model',
+          toolCalls: [_call('b', 'save')],
+          finishReason: FinishReason.length,
+          usage: const GenerationUsage(inputTokens: 5, outputTokens: 9),
+          isDone: true,
+        ),
+      ),
+    ).run(_request(), tools: [_save], approval: ApprovalPolicy.allowAll);
+
+    await expectLater(run.result, throwsSeiseiError(SeiseiErrorCode.truncated));
+    expect(_saved, isEmpty);
+    final step = run.log.events.whereType<StepFinished>().single;
+    expect(step.finishReason, FinishReason.length);
+    expect(step.usage?.outputTokens, 9);
+    expect(RunLog.fromJson(run.log.toJson()), run.log);
+  });
+
+  test('should tell the model when a tool returns something that is not '
+      'JSON', () async {
+    final result = await Tool.json(
+      name: 'now',
+      description: 'The time.',
+      effect: Effect.read,
+      handler: (_) => DateTime(2026),
+    ).invoke(_call('a', 'now'));
+
+    expect(result.isError, isTrue);
+  });
+
+  test('should not start the next tool when cancelled after one', () async {
+    final run =
+        SeiseiClient(
+          provider: ScriptedProvider(
+            id: 'model',
+            replies: [
+              ScriptedReply.toolCalls([
+                _call('a', 'weather'),
+                _call('b', 'save'),
+              ]),
+            ],
+          ),
+        ).run(
+          _request(),
+          tools: [_weather, _save],
+          approval: ApprovalPolicy.allowAll,
+        );
+    run.events.listen((event) {
+      if (event is ToolFinished) run.cancel();
+    });
+
+    await expectLater(run.result, throwsSeiseiError(SeiseiErrorCode.cancelled));
+    expect(_saved, isEmpty);
+  });
+
+  test('should run when the app only knows the result as Object?', () async {
+    Future<Object?> follow(Run<Object?> run) => run.result;
+    final client = SeiseiClient(
+      provider: ScriptedProvider(
+        id: 'model',
+        replies: const [ScriptedReply.value('Hi.')],
+      ),
+    );
+
+    // Dart infers Run<Object?> here, around a request for a String.
+    expect(await follow(client.run(GenerationRequest.text('Hi'))), 'Hi.');
+  });
+
+  test('should send bad arguments back without asking for approval', () async {
+    final run = SeiseiClient(
+      provider: ScriptedProvider(
+        id: 'model',
+        replies: const [
+          ScriptedReply.toolCalls([
+            ToolCall(id: 'a', name: 'save', arguments: {'town': 'Pune'}),
+          ]),
+          ScriptedReply.value('Sorry.'),
+        ],
+      ),
+    ).run(_request(), tools: [_save]);
+
+    expect(await run.result, 'Sorry.');
+    expect(run.log.events.whereType<ApprovalNeeded>(), isEmpty);
+    expect(
+      run.log.events.whereType<ToolFinished>().single.result.contentText,
+      contains('invalid_arguments'),
+    );
+  });
+
+  test('should report a cancel even when the provider failed first', () async {
+    final run = SeiseiClient(
+      provider: ScriptedProvider(
+        id: 'model',
+        replies: const [
+          ScriptedReply.error(
+            SeiseiException(SeiseiErrorCode.network, 'lost'),
+            deltas: ['Hel'],
+          ),
+        ],
+      ),
+    ).run(_request());
+    run.events.listen((event) {
+      if (event is TextDelta) run.cancel();
+    });
+
+    await expectLater(run.result, throwsSeiseiError(SeiseiErrorCode.cancelled));
+  });
+
+  test('should say in the log what the user can do about a failure', () async {
+    final run = SeiseiClient(
+      provider: ScriptedProvider(
+        id: 'model',
+        replies: const [
+          ScriptedReply.error(
+            RateLimitedException('Slow.', retryAfter: Duration(seconds: 9)),
+          ),
+        ],
+      ),
+    ).run(_request());
+    await expectLater(run.result, throwsA(isA<RateLimitedException>()));
+
+    final saved = RunLog.fromJson(run.log.toJson());
+    final failed = saved.events.last as RunFailed;
+    expect(failed.retryAfter, const Duration(seconds: 9));
+    expect(failed.isRetryable, isTrue);
+  });
+
+  test('should record a tool result as it was, not as it becomes', () async {
+    final items = ['x'];
+    final result = await Tool.json(
+      name: 'list',
+      description: 'Lists items.',
+      effect: Effect.read,
+      handler: (_) => items,
+    ).invoke(_call('a', 'list'));
+    items.add('later');
+
+    expect(result.content, ['x']);
+  });
+}
+
+/// Streams one final chunk.
+final class _OneChunkProvider implements SeiseiProvider {
+  const _OneChunkProvider(this.chunk);
+
+  final GenerationChunk<String> chunk;
+
+  @override
+  String get id => 'model';
+
+  @override
+  Future<ProviderAvailability> availability() async =>
+      const ProviderAvailability.available();
+
+  @override
+  Future<GenerationResponse<T>> generate<T>(GenerationRequest<T> request) =>
+      throw UnimplementedError();
+
+  @override
+  Stream<GenerationChunk<T>> stream<T>(GenerationRequest<T> request) =>
+      Stream.value(chunk as GenerationChunk<T>);
 }

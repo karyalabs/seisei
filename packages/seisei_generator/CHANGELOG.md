@@ -1,12 +1,18 @@
 ## Unreleased
 
+- Schemas that contain themselves through another class or a union are build
+  errors, as the README says, instead of code that does not compile.
+- Whole numbers written as doubles (`3.0`) decode into `int` fields.
+- A default that names a private static member of the class compiles, and a
+  field set by `this._title` keeps its `@SchemaField` and doc comment.
+- Generated parts carry `// ignore_for_file: type=lint`.
 - **Breaking:** generated code targets kiso schemas: `StringSchema`,
   `IntegerSchema`, `NumberSchema`, `BooleanSchema`, `ListSchema`,
   `TaggedSchema` for sealed classes, and `.nullable()` for nullable fields,
   in `required` and `optional` maps. `_$XSchema` and `_$XVariants` are
   `final` rather than `const`, so expose them as `static final`. An unknown
   discriminator throws `SeiseiException` with `decodeFailed`.
-- **Breaking:** the Dart SDK lower bound is now `3.11.0`, the floor of the
+- **Breaking:** the Dart SDK lower bound is now `3.14.0`, the floor of the
   shared `kiso` package.
 
 ## 0.3.0-dev.0

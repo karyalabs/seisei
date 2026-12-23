@@ -1,16 +1,14 @@
 # seisei_openai
 
 OpenAI-compatible chat completions provider for
-[Seisei](https://github.com/devaryakjha/seisei). One provider covers OpenAI,
+[Seisei](https://github.com/karyalabs/seisei). One provider covers OpenAI,
 Azure OpenAI, OpenRouter, Ollama, LM Studio, and any other server that
 implements `POST /chat/completions`. It is pure Dart, so it works on Android,
 web, Windows, Linux, and Apple platforms alike.
 
 ## Getting started
 
-```sh
-dart pub add seisei:^0.3.0-dev.0 seisei_openai:^0.3.0-dev.0
-```
+[Add `seisei` and `seisei_openai` from git](../../README.md#install-from-git).
 
 The quickest server to try is a local one. With
 [Ollama](https://ollama.com) running and `ollama pull llama3.2` done:
@@ -31,10 +29,7 @@ Future<void> main() async {
   );
 
   await for (final chunk in client.stream(
-    GenerationRequest<String>(
-      prompt: 'Write a haiku about typed data.',
-      decode: (raw) => raw! as String,
-    ),
+    GenerationRequest.text('Write a haiku about typed data.'),
   )) {
     if (chunk.delta case final delta?) print(delta);
   }
@@ -42,7 +37,6 @@ Future<void> main() async {
 ```
 
 For a hosted model, see the next section: keep the API key on a server.
-
 
 ## Usage
 
@@ -58,14 +52,13 @@ final provider = OpenAiCompatibleProvider(
   headersProvider: () async => {
     'authorization': 'Bearer ${await session.accessToken()}',
   },
-  retry: const OpenAiRetryPolicy(),
+  retry: const RetryPolicy(),
 );
 final client = SeiseiClient(provider: provider);
 
 final reply = await client.generate(
-  GenerationRequest<String>(
-    prompt: 'Summarise this note in one line.',
-    decode: (raw) => raw! as String,
+  GenerationRequest.text(
+    'Summarise this note in one line.',
     privacyPolicy: PrivacyPolicy.cloudAllowed,
     timeout: const Duration(seconds: 30),
   ),
@@ -89,14 +82,28 @@ final provider = OpenAiCompatibleProvider(
 );
 ```
 
-### Retries and usage
+### Errors, retries and usage
 
-`retry: OpenAiRetryPolicy()` retries rate limits (honouring `Retry-After`),
-HTTP 408, 500, 502, 503 and 504, and failed connections, with exponential
-backoff. A stream is only retried before its first event. Without a policy
-the first failure is reported. Failures are typed `SeiseiException`s:
-`unauthorized`, `rateLimited`, `timeout`, `refused`, `truncated` and
-`providerUnavailable`.
+Failures are `SeiseiException`s with these codes. When the server sent an
+error, `source` is an `OpenAiApiError` with its code and message.
+
+| Condition | Code |
+| --- | --- |
+| Unreachable server, or a stream lost halfway | `network` |
+| No or a wrong key (401, 402 or 403, `invalid_api_key`), or `headersProvider` threw | `unauthorized` |
+| 429 | `rateLimited`, with `retryAfter` from `Retry-After` |
+| Used-up credit, a spend or usage limit, or the ChatGPT plan limit | `rateLimited` with `isQuota` |
+| `context_length_exceeded`, or llama.cpp's `exceed_context_size_error` | `contextLengthExceeded` |
+| Any other 4xx, such as an unknown model | `invalidRequest` |
+| 408 or 504 | `timeout` |
+| Any other 5xx | `providerUnavailable` |
+| A refusal, a request a safety policy stopped, or an empty content-filter reply | `refused` |
+| A structured reply, a tool call or an empty reply cut off by the output limit | `truncated` |
+
+`retry: RetryPolicy()` retries `network`, `timeout`, `rateLimited` and
+`providerUnavailable`, with exponential backoff and jitter, and never a
+used-up quota. A stream is only retried before its first event. Without a
+policy the first failure is reported.
 
 Responses and the final stream chunk carry `finishReason` and token `usage`.
 Streams ask for usage with `stream_options.include_usage`; pass
@@ -115,6 +122,7 @@ in a `SeiseiRouter` created with `allowCloudFallback: true`.
 | --- | --- |
 | Ollama | `baseUrl: Uri.parse('http://localhost:11434/v1')` |
 | LM Studio | `baseUrl: Uri.parse('http://localhost:1234/v1')` |
+| llama.cpp (`llama-server`) | `baseUrl: Uri.parse('http://localhost:8080/v1')`; see [below](#llamacpp) |
 | OpenRouter | `baseUrl: Uri.parse('https://openrouter.ai/api/v1')`, `apiKey` |
 | Azure OpenAI | `baseUrl` set to `https://{resource}.openai.azure.com/openai/deployments/{deployment}`, `headers: {'api-key': key}`, `queryParameters: {'api-version': '2024-10-21'}` |
 
@@ -127,6 +135,42 @@ that the base URL is a loopback address.
 Remove capabilities the model lacks with `capabilities:` so `SeiseiRouter`
 skips the provider for those requests. Set `strictSchemas: false` for servers
 that reject OpenAI strict mode.
+
+### llama.cpp
+
+`llama-server` ignores `tools` when the request also has a schema, so the model
+never calls one. If your runs use both, take tool calling away and let Seisei
+emulate it on structured output:
+
+```dart
+final provider = OpenAiCompatibleProvider(
+  model: 'local',
+  baseUrl: Uri.parse('http://localhost:8080/v1'),
+  runsOnDevice: true,
+  capabilities: OpenAiCompatibleProvider.defaultCapabilities.difference({
+    ModelCapability.toolCalling,
+    ModelCapability.imageInput, // unless the model reads images
+  }),
+).withEmulatedTools();
+```
+
+Emulated tools also help a model whose chat template takes no tools, or no
+system message in the middle of a chat (Gemma 2, Mistral Nemo), which otherwise
+fails with `invalidRequest`.
+
+- A text-only model answers an image with HTTP 500, which looks like an outage
+  and is retried. Remove `imageInput`, as above.
+- The server does not enforce `minimum` and `maximum` on a `NumberSchema`
+  (those of an `IntegerSchema` it does), nor a `pattern` that uses `\d`,
+  lookahead or no `^` and `$`. Write `^[0-9]+$` instead. The reply is still
+  checked, so a miss is `decodeFailed`.
+- A tool call cut off by the output limit can come back from `generate` as text
+  with `finishReason` `length`. Streams and runs report it as `truncated`.
+- A server with one model accepts any `model` name.
+- A reasoning model sends no chunks while it thinks, since its
+  `reasoning_content` is dropped. Allow for that in `timeout`.
+- To force a tool, `tool_choice` in the request options must be a string such as
+  `required`; the server ignores an object.
 
 ## Structured output
 
@@ -144,25 +188,42 @@ const citySchema = ObjectSchema(
   },
 );
 
-final request = GenerationRequest<Map<String, Object?>>(
+final request = GenerationRequest.structured(
   prompt: 'Describe the largest city in Japan.',
-  decode: (raw) => Map<String, Object?>.from(raw! as Map),
-  privacyPolicy: PrivacyPolicy.cloudAllowed,
   schema: citySchema,
+  fromJson: City.fromJson,
+  privacyPolicy: PrivacyPolicy.cloudAllowed,
   instructions: 'Answer with facts only.',
   options: const GenerationOptions(temperature: 0),
 );
 ```
 
 The schema, instructions, conversation and options are provider-neutral, so
-the same request also runs on the Apple provider. Body fields that Seisei has
-no typed option for can still be passed with
-`OpenAiCompatibleProvider.requestMetadata(requestOptions: {...})`.
+the same request also runs on the other providers. For a body field that
+Seisei has no typed option for, use the request's metadata:
+
+```dart
+metadata: {
+  OpenAiCompatibleProvider.requestOptionsMetadataKey: {'top_p': 0.9},
+},
+```
+
+`maxOutputTokens` is sent as `max_completion_tokens` to OpenAI and to Azure's
+`/openai/v1` API, whose newer models require it, and as `max_tokens` to other
+servers. For a reasoning model behind an Azure deployment URL, pass
+`outputLimitField: 'max_completion_tokens'`.
+
+`OpenAiResponsesProvider(usesChatGptPlan: true)` leaves out `temperature` and
+`maxOutputTokens`, which OpenAI rejects on requests billed to a ChatGPT plan.
+In tool loops the Responses provider sends the model's encrypted reasoning back
+with its calls, so it can go on from there. The reasoning is kept in memory
+only: reuse one provider for a conversation, as a new one sends the calls and
+results without it.
 
 In strict mode every field is listed as required and optional fields accept
-`null`. The reply is checked against `OpenAiJsonSchemaEncoder.outputSchema`,
-which accepts a `null` or missing optional field, so your decoder sees `null`
-either way.
+`null`. A `null` for a field that is optional and not nullable is dropped
+before your decoder runs, so the field is absent, as if the model had left it
+out.
 
 ## Streaming
 
@@ -180,6 +241,14 @@ only calls tools, `hasValue` is `false` and the decoder does not run.
 
 Send results back as `GenerationMessage.toolResult(...)` messages, or let
 `SeiseiClient.run` run the whole loop with typed tools.
+
+## Images
+
+Images on user messages (`GenerationRequest(images: [...])`) are sent as
+`image_url` parts in chat completions and `input_image` parts in the
+Responses API: bytes as a base64 `data:` URL, URLs as they are. Both
+providers report `ModelCapability.imageInput` by default; leave it out of
+`capabilities` for a text-only model so a router skips it.
 
 ## Responses API
 

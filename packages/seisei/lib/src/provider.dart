@@ -13,6 +13,10 @@ abstract interface class SeiseiProvider {
   /// Generates a typed response.
   Future<GenerationResponse<T>> generate<T>(GenerationRequest<T> request);
 
-  /// Streams typed chunks when supported.
+  /// Streams typed chunks when supported, the last one with
+  /// [GenerationChunk.isDone] set.
+  ///
+  /// Like [generate], it must stop when [GenerationRequest.cancellation]
+  /// fires. `SeiseiClient.stream` fires it when the listener cancels.
   Stream<GenerationChunk<T>> stream<T>(GenerationRequest<T> request);
 }

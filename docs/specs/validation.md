@@ -61,23 +61,22 @@ tool/local_afm_pcc_context_matrix.zsh
 ```
 
 That script proves direct system-model `fm` access, direct PCC `fm` access,
-Seisei system-model backend access, and the current expected Seisei PCC backend
-negative in one run. It must also be launched directly from a terminal PTY;
-running it through Dart changes the launch context and can make direct PCC
-appear unavailable.
+and Seisei system-model backend access in one run. It must also be launched
+directly from a terminal PTY; running it through Dart changes the launch
+context and can make direct PCC appear unavailable.
 
-The Seisei backend gate is:
+The probe from a Dart subprocess is:
 
 ```sh
 dart tool/validate.dart --local-pcc
 ```
 
 That mode requires PCC to be available to the current non-interactive Dart
-subprocess context. It runs `fm available --model pcc`, a direct PCC generation
-smoke, and the same Seisei smoke path with `--mode pcc` through the current
-`FmCliBackend`, which uses captured subprocess output.
+subprocess context. It runs `fm available --model pcc` and a direct PCC
+generation smoke. Seisei itself has no PCC mode until the native bridge can
+reach PCC.
 Passing `fm` commands in an interactive terminal do not override a failing
-`--local-pcc` run: the validation target is the non-interactive Seisei/Dart
+`--local-pcc` run: the validation target is the non-interactive Dart
 execution context that the script actually uses.
 
 The native/public FoundationModels SDK PCC audit is:
@@ -97,8 +96,10 @@ PCC/cloud language-model entry points, compile-checks a positive
 `LanguageModelSession(model: SystemLanguageModel.default)` probe, and
 compile-checks expected-negative probes for
 `PrivateCloudComputeLanguageModel()` and `LanguageModelSession(model: .pcc)`.
-It is the local evidence gate for keeping native PCC support disabled until a
-public compileable API appears.
+It was the local evidence gate for keeping native PCC support out until a
+public compileable API appeared. The iOS 27 and macOS 27 SDKs have one,
+`PrivateCloudComputeLanguageModel`, so the audit is expected to report it with
+Xcode 27. The bridge does not use it yet.
 
 The local iOS App Intents extension smoke is:
 

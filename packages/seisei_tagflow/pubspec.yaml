@@ -1,8 +1,8 @@
 name: seisei_tagflow
 description: Model output as tagflow documents for Seisei. Streams Markdown answers and structured block output into documents with tree patches, under a content policy.
 version: 0.3.0-dev.0
-repository: https://github.com/devaryakjha/seisei
-issue_tracker: https://github.com/devaryakjha/seisei/issues
+repository: https://github.com/karyalabs/seisei
+issue_tracker: https://github.com/karyalabs/seisei/issues
 topics:
   - ai
   - dart

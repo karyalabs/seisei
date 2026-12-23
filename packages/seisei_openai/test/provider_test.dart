@@ -1,6 +1,11 @@
 @TestOn('vm')
 library;
 
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:seisei/seisei.dart';
 import 'package:seisei_openai/seisei_openai.dart';
 import 'package:seisei_test/seisei_test.dart';
@@ -40,6 +45,43 @@ GenerationRequest<Map<String, Object?>> _draftRequest() {
 }
 
 void main() {
+  test('should name the output limit as each server expects', () async {
+    for (final (baseUrl, field, name) in [
+      ('https://eu.api.openai.com/v1', null, 'max_completion_tokens'),
+      (
+        'https://a.services.ai.azure.com/openai/v1',
+        null,
+        'max_completion_tokens',
+      ),
+      (
+        'https://a.openai.azure.com/openai/deployments/b',
+        null,
+        'max_tokens',
+      ),
+      ('http://localhost:11434/v1', null, 'max_tokens'),
+      ('http://localhost:11434/v1', 'num_predict', 'num_predict'),
+    ]) {
+      late Map<String, Object?> body;
+      final provider = OpenAiCompatibleProvider(
+        model: 'm',
+        baseUrl: Uri.parse(baseUrl),
+        outputLimitField: field,
+        httpClient: MockClient((request) async {
+          body = jsonDecode(request.body) as Map<String, Object?>;
+          return http.Response(jsonEncode(completionBody(content: 'Hi')), 200);
+        }),
+      );
+      await provider.generate(
+        GenerationRequest.text(
+          'Hi',
+          options: const GenerationOptions(maxOutputTokens: 9),
+          privacyPolicy: PrivacyPolicy.cloudAllowed,
+        ),
+      );
+      expect(body, containsPair(name, 9), reason: baseUrl);
+    }
+  });
+
   late FakeOpenAiServer server;
   late OpenAiCompatibleProvider provider;
 
@@ -79,6 +121,7 @@ void main() {
         ModelCapability.multiTurn,
         ModelCapability.stopSequences,
         ModelCapability.seed,
+        ModelCapability.imageInput,
       });
       expect(customAvailability.capabilities, {
         ModelCapability.structuredGeneration,
@@ -143,9 +186,12 @@ void main() {
       await custom.generate(
         _textRequest(
           instructions: 'Be brief.',
-          metadata: OpenAiCompatibleProvider.requestMetadata(
-            requestOptions: {'temperature': 0, 'model': 'ignored'},
-          ),
+          metadata: {
+            OpenAiCompatibleProvider.requestOptionsMetadataKey: {
+              'temperature': 0,
+              'model': 'ignored',
+            },
+          },
         ),
       );
 
@@ -164,6 +210,40 @@ void main() {
         ],
         'stream': false,
       });
+    });
+
+    test('should send images as image_url parts', () async {
+      server.enqueue(JsonReply(completionBody(content: 'a cat')));
+      final png = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10]);
+
+      await provider.generate(
+        GenerationRequest<String>(
+          prompt: 'What is this?',
+          images: [
+            GenerationImage.bytes(png),
+            GenerationImage.url(Uri.parse('https://a.test/cat.jpg')),
+          ],
+          decode: (raw) => raw! as String,
+          privacyPolicy: PrivacyPolicy.cloudAllowed,
+        ),
+      );
+
+      expect(server.requests.single.body['messages'], [
+        {
+          'role': 'user',
+          'content': [
+            {
+              'type': 'image_url',
+              'image_url': {'url': 'data:image/png;base64,iVBORw0KGgo='},
+            },
+            {
+              'type': 'image_url',
+              'image_url': {'url': 'https://a.test/cat.jpg'},
+            },
+            {'type': 'text', 'text': 'What is this?'},
+          ],
+        },
+      ]);
     });
 
     test('should send the API key as a bearer token', () async {
@@ -204,7 +284,7 @@ void main() {
 
       final response = await provider.generate(_draftRequest());
 
-      expect(response.value, {'title': 'Hi', 'tags': null});
+      expect(response.value, {'title': 'Hi'});
       final format =
           server.requests.single.body['response_format']!
               as Map<String, Object?>;
@@ -301,9 +381,6 @@ void main() {
       ]);
       expect(response.hasValue, isFalse);
       final calls = response.toolCalls;
-      // ignore: deprecated_member_use_from_same_package, kept until 0.4.0.
-      const toolCallsKey = OpenAiCompatibleProvider.toolCallsMetadataKey;
-      expect(response.metadata[toolCallsKey], calls);
       expect(calls.single.id, 'call_1');
       expect(calls.single.name, 'lookup_weather');
       expect(calls.single.arguments, {'city': 'Pune'});
@@ -371,32 +448,6 @@ void main() {
       expect(body['seed'], 7);
     });
 
-    test('should still read the deprecated metadata keys', () async {
-      server.enqueue(JsonReply(completionBody(content: '{"title":"T"}')));
-
-      final response = await provider.generate(
-        GenerationRequest<Map<String, Object?>>(
-          prompt: 'Draft',
-          decode: (raw) => Map<String, Object?>.from(raw! as Map),
-          privacyPolicy: PrivacyPolicy.cloudAllowed,
-          metadata: OpenAiCompatibleProvider.requestMetadata(
-            // ignore: deprecated_member_use_from_same_package, fallback test.
-            responseSchema: _draftSchema,
-            // ignore: deprecated_member_use_from_same_package, fallback test.
-            systemPrompt: 'Old',
-          ),
-        ),
-      );
-
-      final body = server.requests.single.body;
-      expect((body['messages']! as List).first, {
-        'role': 'system',
-        'content': 'Old',
-      });
-      expect(body['response_format'], isNotNull);
-      expect(response.value, {'title': 'T'});
-    });
-
     test('should reject tools when tool calling is not supported', () async {
       final noTools = OpenAiCompatibleProvider(
         model: 'm',
@@ -447,7 +498,7 @@ void main() {
       );
     });
 
-    test('should report unreachable servers as provider unavailable', () async {
+    test('should report unreachable servers as a network failure', () async {
       final baseUrl = server.baseUrl;
       await server.close();
       final offline = OpenAiCompatibleProvider(model: 'm', baseUrl: baseUrl);
@@ -459,7 +510,7 @@ void main() {
           isA<SeiseiException>().having(
             (error) => error.code,
             'code',
-            SeiseiErrorCode.providerUnavailable,
+            SeiseiErrorCode.network,
           ),
         ),
       );
@@ -655,12 +706,23 @@ void main() {
     });
 
     test('should finish when the stream ends without [DONE]', () async {
-      server.enqueue(SseReply([chunkBody(content: 'ok')]));
+      server.enqueue(
+        SseReply([chunkBody(content: 'ok', finishReason: 'stop')]),
+      );
 
       final chunks = await provider.stream(_textRequest()).toList();
 
       expect(chunks.last.isDone, isTrue);
       expect(chunks.last.value, 'ok');
+    });
+
+    test('should fail when the stream is cut off', () async {
+      server.enqueue(SseReply([chunkBody(content: 'Hel')]));
+
+      await expectLater(
+        provider.stream(_textRequest()).drain<void>(),
+        throwsSeiseiError(SeiseiErrorCode.network),
+      );
     });
 
     test('should surface error events', () async {

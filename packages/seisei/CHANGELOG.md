@@ -1,5 +1,112 @@
 ## Unreleased
 
+- **Breaking:** more precise error codes. New `SeiseiErrorCode` values:
+  `network` (the service could not be reached, or the connection was lost),
+  `invalidRequest` (the provider rejected the request itself),
+  `contextLengthExceeded` and `unknown`. The first three used to be
+  `providerUnavailable`. A `switch` over the enum needs the new cases.
+- **Breaking:** a `Run` that fails with an error that is not a
+  `SeiseiException` reports `unknown` instead of `providerUnavailable`.
+- **Breaking:** the approval API is spelled the same everywhere. `Decision`
+  is now `ApprovalDecision`, and `SeiseiClient.run`, `Run` and
+  `Conversation` take `approval:` instead of `approve:`.
+- **Breaking:** `GenerationRequest.capabilities` is empty by default instead
+  of `{structuredGeneration}`, so a text request no longer asks for
+  structured output. A request with a `schema` still requires it, through
+  `requiredCapabilities`.
+- **Breaking:** `Tool` and `Tool.json` throw an `ArgumentError` for a name
+  that model APIs reject: names are 1 to 64 letters, digits, underscores or
+  dashes.
+- **Breaking:** `GenerationAbort` moved from `package:seisei/seisei.dart` to
+  the new `package:seisei/provider.dart`.
+- **Breaking:** `Run.decide` returns whether the call was still waiting
+  instead of throwing, and a request passed to `run` may not declare `tools`
+  of its own. `Conversation.sendRequest` takes `tools:` for one turn.
+- **Breaking:** `ModelCapability` is an extension type, so `const` sets of
+  capabilities work.
+- **Breaking:** `Run.pendingApprovals` lists the waiting `ToolCall`s instead of
+  their ids. A call whose arguments do not match the tool's schema goes back to
+  the model without asking the user.
+- **Breaking:** `UnsupportedCapabilityException` is no longer `const`. Its
+  message names the provider and what it lacks.
+- **Breaking:** a reply that a content filter left empty fails with `refused`.
+- `RunFailed` carries `isRetryable`, `isQuota` and `retryAfter`, and every
+  `SeiseiException` can carry `retryAfter`, which `RetryPolicy` honours.
+- A cancelled run always reports `cancelled`, even when something else failed at
+  the same moment.
+- Streaming a long structured reply no longer gets slower as it grows. Past the
+  first few lines, partial values come after every 1 to 2 percent of new text.
+- An availability check that throws counts as unavailable, and one that hangs
+  ends with the request's timeout or cancellation.
+- `ToolCall.argumentsError` says why a provider could not read a call's
+  arguments. A run sends it back to the model, with native and emulated tools,
+  where bad JSON used to fail the run with `decodeFailed`. If you handle
+  `response.toolCalls` without a `Run`, do not run a call that has it.
+- `withEmulatedTools()` reaches the providers of a router inside `withRetry` or `observe`.
+- Structured output is found when the model writes a sentence around the object.
+  A number too large for a double fails with `decodeFailed`.
+- `Run.cancel` ends the run at once, and no tool starts after it. Tool calls
+  in a reply that was cut off are not run. `StepFinished` carries
+  `finishReason` and `usage`.
+- Cancelling a `SeiseiClient.stream` subscription stops the request.
+- `Conversation.retry` keeps the old answer when the new run fails and works
+  after a cancelled turn. `Conversation`, `generateText` and
+  `generateStructured` take a `timeout`.
+- A router reports the last failed attempt rather than a later skip, and
+  reaches the on-device providers of a nested router.
+- **Breaking:** `PrivacyPolicyRejectedException` is no longer `const`. Its
+  default message now names the provider and says how to allow it.
+- Add `package:seisei/provider.dart`, a library for provider authors:
+  `checkCanServe` for capability and privacy checks, `decodeText`,
+  `decodeValue` and `decodePartial` on requests, `ReplyStream` and
+  `PartialJsonParser` for streamed structured output, `parseToolCall`,
+  `buildResponse`, which refuses a cut-off tool call, and `GenerationAbort`.
+  HTTP providers can also use `package:seisei_http`.
+- Add `SeiseiClient.generateText` and `GenerationRequest.text`, which need no
+  decoder, and `GenerationRequest.decodeAsText`.
+- `SeiseiClient.generateStructured` takes `images`.
+- Add `SeiseiException.isRetryable` and `RateLimitedException.isQuota`, which
+  is set when an allowance is used up rather than requests coming too fast.
+  `RetryPolicy` never retries a used-up quota, and retries `network` by
+  default.
+- `Conversation` takes a `privacyPolicy` for its turns, `send` and `ask` take
+  `images`, and saved conversations keep their images.
+- Add the `GenerationChunk.done` constructor, the last chunk of a stream for
+  a `GenerationResponse`.
+- `Tool.invoke` returns everything a decoder or handler throws as an error
+  result, `Error`s included. Before, an `Error` left the `Run` hanging.
+- A run whose reply cannot be read as its result type fails with
+  `decodeFailed` instead of hanging.
+- Provider middleware: `RetryPolicy` (exponential backoff with jitter,
+  `Retry-After`, retryable codes) and `provider.withRetry(policy)`, which
+  retries streams only before their first chunk; `provider.observe(onEvent)`
+  with sealed `ProviderEvent`s (`ProviderRequestStarted`,
+  `ProviderRequestFinished` with usage and latency, `ProviderRequestFailed`);
+  and `UsageMeter`, which sums requests and tokens per provider id. See
+  `docs/specs/middleware.md`.
+- `EmulatedTools` and `provider.withEmulatedTools()` give tool calling and
+  conversations to providers that only have structured output, such as
+  Apple Foundation Models and Gemini Nano. Each step is one structured
+  generation (call one tool, or answer); single-turn models get the
+  conversation as one transcript prompt.
+- `ToolDefinition.input` carries a typed tool's `ObjectSchema`.
+- Image input. `GenerationImage.bytes(...)` (PNG, JPEG, WebP or GIF; the
+  type is read from the bytes and a mismatched `mimeType` is rejected) and
+  `GenerationImage.url(...)` (`https`, or a `data:` URL) attach to
+  `GenerationMessage.user(text, images: [...])`, or to a single-turn
+  request with `GenerationRequest(images: [...])` and
+  `GenerationRequest.structured(images: [...])`. A request with images
+  requires `ModelCapability.imageInput`, so routers skip providers without
+  it. `copyWith(prompt: ...)` keeps the last user message's images.
+
+- New `Conversation`: chat history with a `Run` per turn (`send`, typed
+  `ask`, `sendRequest`), tool turns recorded exactly as the model saw them,
+  `retry`, `undo`, `clear`, a `changes` stream, a `maxMessages` context
+  limit that keeps or drops whole turns, and saving as a
+  `seisei.conversation` version 1 envelope (`toJson`,
+  `Conversation.fromJson`).
+- New `GenerationMessage.toJson` and strict `GenerationMessage.fromJson`
+  (kiso `DecodeException` with a JSON Pointer path).
 - A `null` on an optional field that is not nullable now reads as absent, in
   structured output and in tool arguments, because models often write
   `null` for a field they leave out. New `ObjectSchema.dropAbsentNulls`.
@@ -29,7 +136,7 @@
   version 2; other versions fail with `unsupported_version`.
 - `Tool.input` takes a kiso `ObjectSchema`, sent with `toJsonSchema()`.
 - `ToolCall` and `ToolResult` compare JSON by value with kiso's `jsonEquals`.
-- **Breaking:** the Dart SDK lower bound is now `3.11.0`, the floor of the
+- **Breaking:** the Dart SDK lower bound is now `3.14.0`, the floor of the
   shared `kiso` package.
 - **Breaking:** `SeiseiClient.runTools`, `ToolHandler`, `ToolApproval`,
   `ToolRejectedException` and `SeiseiErrorCode.toolRejected` are gone. Use
@@ -53,7 +160,7 @@ changes listed under it too.
   `toolResult`); the `prompt:` constructor stays as a single-turn shortcut
   and `prompt` now returns the last user message. Use
   `GenerationRequest.conversation(...)` for several turns.
-  ([#24](https://github.com/devaryakjha/seisei/issues/24))
+  ([#24](https://github.com/karyalabs/seisei/issues/24))
 - Add `GenerationRequest.instructions`, `GenerationOptions` (temperature,
   max output tokens, stop sequences, seed) and
   `GenerationRequest.requiredCapabilities`, which adds the capabilities the
@@ -63,8 +170,8 @@ changes listed under it too.
   provider sends in its own format and validates the reply against, and
   `GenerationRequest.structured(...)` and `SeiseiClient.generateStructured`
   to build a schema-backed request with a `fromJson`.
-  ([#23](https://github.com/devaryakjha/seisei/issues/23))
-- Tool calling ([#25](https://github.com/devaryakjha/seisei/issues/25)):
+  ([#23](https://github.com/karyalabs/seisei/issues/23))
+- Tool calling ([#25](https://github.com/karyalabs/seisei/issues/25)):
   `GenerationResponse.toolCalls` and `GenerationChunk.toolCalls`,
   `GenerationResponse.toolCalls(...)` and `hasValue` for replies that only
   call tools, `ToolResult`, and `SeiseiClient.runTools`, which runs the
@@ -74,14 +181,14 @@ changes listed under it too.
 - **Breaking:** `SeiseiRouter` implements `SeiseiProvider`, with an `id`,
   an `availability()` that merges its providers, and `stream`, which falls
   back only before the first chunk and applies the privacy policy.
-  ([#26](https://github.com/devaryakjha/seisei/issues/26))
+  ([#26](https://github.com/karyalabs/seisei/issues/26))
 - `ToolCall`, `ToolDefinition` and `ToolResult` are `@immutable`, and
   `ToolCall` and `ToolResult` compare by value.
-- Typed failures ([#27](https://github.com/devaryakjha/seisei/issues/27)): new error codes `unauthorized`,
+- Typed failures ([#27](https://github.com/karyalabs/seisei/issues/27)): new error codes `unauthorized`,
   `rateLimited` (thrown as `RateLimitedException` with an optional
   `retryAfter`), `timeout`, `refused`, `truncated` and `cancelled`.
   `SeiseiRouter` does not fall back after `cancelled` or `refused`.
-- Timeouts and cancellation ([#28](https://github.com/devaryakjha/seisei/issues/28)): `GenerationRequest.timeout`
+- Timeouts and cancellation ([#28](https://github.com/karyalabs/seisei/issues/28)): `GenerationRequest.timeout`
   and `GenerationRequest.cancellation` take a `CancellationToken`.
   `GenerationAbort` is the helper providers use to honour both.
 - `GenerationResponse.finishReason` and `GenerationChunk.finishReason`
@@ -90,7 +197,7 @@ changes listed under it too.
 - `diffStructuredValues` compares maps by value regardless of key order,
   turns list appends and truncations into `add` and `remove` patches, and
   replaces a list whole only when items change in place and the length
-  changes too. ([#30](https://github.com/devaryakjha/seisei/issues/30))
+  changes too. ([#30](https://github.com/karyalabs/seisei/issues/30))
 
 ## 0.2.0-dev.0
 

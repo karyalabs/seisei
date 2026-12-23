@@ -103,15 +103,19 @@ final schema = ObjectSchema(
 );
 ```
 
-Validate and decode in one step, for example as a `GenerationRequest`
-decoder:
+Pass both to `generateStructured`. The model gets the schema, and the reply is
+checked before `fromJson` runs:
 
 ```dart
-final request = GenerationRequest<Draft>(
+final reply = await client.generateStructured(
   prompt: 'Draft launch notes.',
-  decode: (raw) => Draft.schema.decodeOutput(raw, Draft.fromJson),
+  schema: Draft.schema,
+  fromJson: Draft.fromJson,
 );
 ```
+
+To check JSON from somewhere else, use
+`Draft.schema.decodeOutput(json, Draft.fromJson)`.
 
 ## What is generated
 
@@ -174,4 +178,5 @@ prefix.
 
 Generic classes, recursive schemas, `Map` fields, nullable list elements, and
 sealed classes as a top-level schema (`ObjectSchema` is always an object
-root). The generator reports each with a build error that names the field.
+root). A schema is recursive when a class contains itself, directly, through
+another class, or as a variant that holds its own union. The generator reports each with a build error that names the field.

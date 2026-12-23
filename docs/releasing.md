@@ -9,7 +9,7 @@ and are published once.
 On pub.dev, open each package's **Admin** tab and enable automated publishing
 from GitHub Actions:
 
-- Repository: `devaryakjha/seisei`
+- Repository: `karyalabs/seisei`
 - Tag pattern: `v{{version}}`
 
 A package that does not exist on pub.dev yet has to be published once by hand

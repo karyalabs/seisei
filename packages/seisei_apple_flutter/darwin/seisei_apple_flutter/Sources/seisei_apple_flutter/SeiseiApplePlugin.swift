@@ -126,7 +126,7 @@ public class SeiseiApplePlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
           let value = try await self.generate(request)
           await MainActor.run { result(value) }
         } catch {
-          await MainActor.run { result(self.flutterError(for: error)) }
+          await MainActor.run { result(self.flutterError(for: self.bridged(error))) }
         }
       }
       if let requestId = request.requestId {
@@ -171,7 +171,9 @@ public class SeiseiApplePlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
           await self.send(SeiseiAppleStreamEvent.done(requestId, value))
         } catch {
           if Task.isCancelled { return }
-          await self.send(SeiseiAppleStreamEvent.error(requestId, error))
+          await self.send(
+            SeiseiAppleStreamEvent.error(requestId, self.bridged(error))
+          )
         }
       }
       streams.register(requestId) { task.cancel() }
@@ -189,6 +191,22 @@ public class SeiseiApplePlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   @MainActor
   private func send(_ event: [String: Any]) {
     eventSink?(event)
+  }
+
+  /// Names an iOS 27 error whose case the core cannot read: it has no payload
+  /// and describes itself in prose. Swift 6.4 ships with the iOS 27 SDK.
+  private func bridged(_ error: Error) -> Error {
+    #if canImport(FoundationModels) && compiler(>=6.4)
+    if #available(iOS 27.0, macOS 27.0, *),
+       let sessionError = error as? LanguageModelSession.Error,
+       case .concurrentRequests = sessionError {
+      return SeiseiAppleBridgeError(
+        code: "rate_limited",
+        message: String(describing: error)
+      )
+    }
+    #endif
+    return error
   }
 
   private func flutterError(for error: Error) -> FlutterError {

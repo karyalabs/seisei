@@ -1,4 +1,5 @@
 import 'package:kiso/kiso.dart';
+import 'package:seisei/src/cancellation.dart';
 import 'package:seisei/src/capability.dart';
 import 'package:seisei/src/error.dart';
 import 'package:seisei/src/message.dart';
@@ -24,8 +25,41 @@ final class SeiseiClient {
   }
 
   /// Streams typed chunks through the configured provider.
+  ///
+  /// Cancelling the subscription stops the request, even while the model is
+  /// silent, just as cancelling the request's token does.
   Stream<GenerationChunk<T>> stream<T>(GenerationRequest<T> request) {
-    return provider.stream(request);
+    return cancellableStream(
+      request.cancellation,
+      (cancellation) =>
+          provider.stream(request.copyWith(cancellation: cancellation)),
+    );
+  }
+
+  /// Answers [prompt] in text.
+  ///
+  /// A shortcut for [generate] with [GenerationRequest.text]. Use [stream]
+  /// to show the answer as it is written, or `Conversation` for a chat.
+  Future<GenerationResponse<String>> generateText(
+    String prompt, {
+    List<GenerationImage> images = const [],
+    String? instructions,
+    GenerationOptions options = const GenerationOptions(),
+    PrivacyPolicy privacyPolicy = PrivacyPolicy.onDevicePreferred,
+    Duration? timeout,
+    CancellationToken? cancellation,
+  }) {
+    return generate(
+      GenerationRequest.text(
+        prompt,
+        images: images,
+        instructions: instructions,
+        options: options,
+        privacyPolicy: privacyPolicy,
+        timeout: timeout,
+        cancellation: cancellation,
+      ),
+    );
   }
 
   /// Generates a value that matches [schema], decoded with [fromJson].
@@ -35,18 +69,24 @@ final class SeiseiClient {
     required String prompt,
     required ObjectSchema schema,
     required T Function(Map<String, Object?> json) fromJson,
+    List<GenerationImage> images = const [],
     String? instructions,
     GenerationOptions options = const GenerationOptions(),
     PrivacyPolicy privacyPolicy = PrivacyPolicy.onDevicePreferred,
+    Duration? timeout,
+    CancellationToken? cancellation,
   }) {
     return generate(
       GenerationRequest<T>.structured(
         prompt: prompt,
+        images: images,
         schema: schema,
         fromJson: fromJson,
         instructions: instructions,
         options: options,
         privacyPolicy: privacyPolicy,
+        timeout: timeout,
+        cancellation: cancellation,
       ),
     );
   }
@@ -54,20 +94,20 @@ final class SeiseiClient {
   /// Starts a [Run]: generates, runs the [tools] the model calls, and sends
   /// their results back until the model answers without calling a tool.
   ///
-  /// Calls to tools whose effect [approve] asks about wait for
+  /// Calls to tools whose effect [approval] asks about wait for
   /// [Run.decide]. A run still calling tools after [maxSteps] generations
   /// fails with [SeiseiErrorCode.toolStepLimitExceeded].
   Run<T> run<T>(
     GenerationRequest<T> request, {
     List<Tool<Object?, Object?>> tools = const [],
-    ApprovalPolicy approve = ApprovalPolicy.standard,
+    ApprovalPolicy approval = ApprovalPolicy.standard,
     int maxSteps = 8,
   }) {
     return Run<T>(
       provider: provider,
       request: request,
       tools: tools,
-      approve: approve,
+      approval: approval,
       maxSteps: maxSteps,
     );
   }

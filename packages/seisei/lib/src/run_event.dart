@@ -1,6 +1,7 @@
 import 'package:kiso/kiso.dart';
 import 'package:meta/meta.dart';
 import 'package:seisei/src/error.dart';
+import 'package:seisei/src/response.dart';
 import 'package:seisei/src/tool.dart';
 
 /// Something that happened during a `Run`.
@@ -33,15 +34,17 @@ sealed class RunEvent {
           (call) => ToolCall.fromJson(_map(call)),
         ),
         output: json['output'],
+        finishReason: _finishReason(json),
+        usage: _usage(json),
       ),
       'tool_requested' => ToolRequested(
         step: step(),
-        call: _at('/call', () => ToolCall.fromJson(_read(json, 'call'))),
+        call: _nested(json, 'call', ToolCall.fromJson),
         effect: _effect(json),
       ),
       'approval_needed' => ApprovalNeeded(
         step: step(),
-        call: _at('/call', () => ToolCall.fromJson(_read(json, 'call'))),
+        call: _nested(json, 'call', ToolCall.fromJson),
         effect: _effect(json),
       ),
       'approval_decided' => ApprovalDecided(
@@ -52,15 +55,17 @@ sealed class RunEvent {
       ),
       'tool_finished' => ToolFinished(
         step: step(),
-        result: _at(
-          '/result',
-          () => ToolResult.fromJson(_read(json, 'result')),
-        ),
+        result: _nested(json, 'result', ToolResult.fromJson),
       ),
       'run_finished' => RunFinished(output: json['output']),
       'run_failed' => RunFailed(
         code: _errorCode(json),
         message: _read(json, 'message'),
+        isQuota: _read<bool?>(json, 'isQuota') ?? false,
+        retryAfter: switch (_read<int?>(json, 'retryAfterMs')) {
+          final ms? => Duration(milliseconds: ms),
+          null => null,
+        },
       ),
       _ => throw DecodeException(
         'Unknown run event type "$type".',
@@ -136,6 +141,8 @@ final class StepFinished extends RunEvent {
     required this.step,
     required this.toolCalls,
     this.output,
+    this.finishReason,
+    this.usage,
   });
 
   /// Generation that finished.
@@ -148,6 +155,13 @@ final class StepFinished extends RunEvent {
   /// called tools.
   final Object? output;
 
+  /// Why the model stopped, when the provider said. An answer with
+  /// [FinishReason.length] was cut off at the output token limit.
+  final FinishReason? finishReason;
+
+  /// Tokens this generation used, when the provider reported them.
+  final GenerationUsage? usage;
+
   @override
   String get type => 'step_finished';
 
@@ -157,6 +171,12 @@ final class StepFinished extends RunEvent {
     'step': step,
     'toolCalls': [for (final call in toolCalls) call.toJson()],
     'output': output,
+    'finishReason': ?finishReason?.name,
+    if (usage case final usage?)
+      'usage': {
+        'inputTokens': ?usage.inputTokens,
+        'outputTokens': ?usage.outputTokens,
+      },
   };
 }
 
@@ -297,13 +317,27 @@ final class RunFinished extends RunEvent {
 /// cancel.
 final class RunFailed extends RunEvent {
   /// Creates a failure record.
-  const RunFailed({required this.code, required this.message});
+  const RunFailed({
+    required this.code,
+    required this.message,
+    this.isQuota = false,
+    this.retryAfter,
+  });
 
   /// Why the run failed.
   final SeiseiErrorCode code;
 
-  /// What went wrong, for logs.
+  /// What went wrong, for logs. Word what the user reads from [code].
   final String message;
+
+  /// Whether an allowance is used up. See [RateLimitedException.isQuota].
+  final bool isQuota;
+
+  /// How long the provider asked the app to wait, when it said.
+  final Duration? retryAfter;
+
+  /// Whether trying again later may work. See [SeiseiException.isRetryable].
+  bool get isRetryable => !isQuota && SeiseiException(code, '').isRetryable;
 
   @override
   String get type => 'run_failed';
@@ -313,6 +347,8 @@ final class RunFailed extends RunEvent {
     'type': type,
     'code': code.name,
     'message': message,
+    if (isQuota) 'isQuota': true,
+    'retryAfterMs': ?retryAfter?.inMilliseconds,
   };
 }
 
@@ -349,7 +385,7 @@ final class RunLog {
       return RunLog([
         for (var i = 0; i < events.length; i++)
           _at(
-            '/body/events/$i',
+            '/events/$i',
             () => RunEvent.fromJson(_map(events[i])),
           ),
       ]);
@@ -387,6 +423,12 @@ T _at<T>(String path, T Function() decode) {
   }
 }
 
+T _nested<T>(
+  Map<String, Object?> json,
+  String key,
+  T Function(Map<String, Object?> json) decode,
+) => _at('/$key', () => decode(_map(json[key])));
+
 List<T> _list<T>(
   Map<String, Object?> json,
   String key,
@@ -408,6 +450,31 @@ Effect _effect(Map<String, Object?> json) {
     'Unknown tool effect "$name".',
     path: '/effect',
     source: json,
+  );
+}
+
+FinishReason? _finishReason(Map<String, Object?> json) {
+  final name = _read<String?>(json, 'finishReason');
+  if (name == null) return null;
+  for (final reason in FinishReason.values) {
+    if (reason.name == name) return reason;
+  }
+  throw DecodeException(
+    'Unknown finish reason "$name".',
+    path: '/finishReason',
+    source: json,
+  );
+}
+
+GenerationUsage? _usage(Map<String, Object?> json) {
+  if (json['usage'] == null) return null;
+  final usage = _at('/usage', () => _map(json['usage']));
+  return _at(
+    '/usage',
+    () => GenerationUsage(
+      inputTokens: _read(usage, 'inputTokens'),
+      outputTokens: _read(usage, 'outputTokens'),
+    ),
   );
 }
 

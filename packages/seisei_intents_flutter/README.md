@@ -8,14 +8,12 @@ generated Swift App Intents to Dart handlers in a running Flutter engine.
 `generate_apple_intents` code generator; this package holds everything that
 needs Flutter.
 
-```sh
-flutter pub add seisei_intents:^0.3.0-dev.0 \
-  seisei_intents_flutter:^0.3.0-dev.0
-```
+Until 1.0 is on pub.dev, add `seisei_intents` and `seisei_intents_flutter` from git, as
+[Install from git](../../README.md#install-from-git) shows.
 
 ## Runtime bridge
 
-`SeiseiFlutterIntentsRuntime` supplies the Flutter method-channel surface used
+`MethodChannelAppActionBridge` supplies the Flutter method-channel surface used
 when a running Flutter engine should handle native App Intents calls.
 Generated Swift App Intent source still lives in host-owned native targets.
 
@@ -23,7 +21,7 @@ Generated Swift App Intent source still lives in host-owned native targets.
 import 'package:seisei_intents/seisei_intents.dart';
 import 'package:seisei_intents_flutter/seisei_intents_flutter.dart';
 
-final runtime = SeiseiFlutterIntentsRuntime(
+final runtime = MethodChannelAppActionBridge(
   actions: const [
     AppActionDefinition(
       id: 'open_note',

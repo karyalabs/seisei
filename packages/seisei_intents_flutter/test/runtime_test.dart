@@ -9,7 +9,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test('default capabilities do not advertise background execution', () async {
-    final runtime = SeiseiFlutterIntentsRuntime();
+    final runtime = MethodChannelAppActionBridge();
 
     expect(await runtime.capabilities(), {
       AppActionCapability.toolCalling,
@@ -18,7 +18,7 @@ void main() {
   });
 
   test('background execution is host opt-in', () async {
-    final runtime = SeiseiFlutterIntentsRuntime(
+    final runtime = MethodChannelAppActionBridge(
       capabilities: const {
         AppActionCapability.toolCalling,
         AppActionCapability.systemIntentDiscovery,
@@ -34,7 +34,7 @@ void main() {
 
   test('invokes registered app actions from native method calls', () async {
     const channel = MethodChannel('test.seisei/flutter-intents/actions');
-    final runtime = SeiseiFlutterIntentsRuntime(
+    final runtime = MethodChannelAppActionBridge(
       channel: channel,
       actions: const [
         AppActionDefinition(
@@ -75,7 +75,7 @@ void main() {
     'resolves host-backed entity queries from native method calls',
     () async {
       const channel = MethodChannel('test.seisei/flutter-intents/entities');
-      final runtime = SeiseiFlutterIntentsRuntime(
+      final runtime = MethodChannelAppActionBridge(
         channel: channel,
         entityQueryHandlers: {
           'note': (query) async {
@@ -114,7 +114,7 @@ void main() {
 
   test('reports missing app action as a platform error', () async {
     const channel = MethodChannel('test.seisei/flutter-intents/missing');
-    final runtime = SeiseiFlutterIntentsRuntime(channel: channel);
+    final runtime = MethodChannelAppActionBridge(channel: channel);
     await runtime.attach();
     addTearDown(runtime.detach);
 

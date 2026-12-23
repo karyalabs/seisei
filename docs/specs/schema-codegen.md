@@ -4,7 +4,7 @@
 
 Let apps describe structured output once, as a Dart class, and get both the
 kiso `ObjectSchema` and a typed decoder. Tracks
-[#5](https://github.com/devaryakjha/seisei/issues/5).
+[#5](https://github.com/karyalabs/seisei/issues/5).
 
 ## Packages
 
@@ -44,7 +44,7 @@ missing.
 | Dart | kiso schema |
 | --- | --- |
 | `String` | `StringSchema` |
-| `int` | `IntegerSchema` |
+| `int` | `IntegerSchema` (decoded with `toInt()`, since JSON can hold `3.0`) |
 | `double`, `num` | `NumberSchema` (decoded with `toDouble()` for `double`) |
 | `bool` | `BooleanSchema` |
 | enum | `StringSchema` with `oneOf` from the value names |
@@ -55,7 +55,10 @@ missing.
 - Fields are the unnamed constructor's parameters, positional or named.
 - A default value makes the field optional; a nullable type makes it
   optional and `nullable()`. Absent or `null` values decode to `null` or the
-  default.
+  default. A default that names a static member of the class keeps the class
+  name, since the decoder sits outside it.
+- A private field set by a named `this._title` parameter has the key `title`,
+  and its annotation and doc comment count.
 - `SchemaField` sets the JSON key, description, and the existing
   `minimum`/`maximum` (numbers), `pattern` (non-enum strings) and
   `minItems`/`maxItems` (lists) constraints. A constraint on the wrong type is
@@ -76,5 +79,6 @@ to that class's schema as is.
 
 ## Out of scope
 
-Generic classes, recursive schemas, `Map` fields, nullable list elements,
+Generic classes, recursive schemas (found by walking the class graph, so
+through other classes and unions too), `Map` fields, nullable list elements,
 field-level non-discriminated unions, and sealed classes as a root schema.

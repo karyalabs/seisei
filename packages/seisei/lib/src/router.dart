@@ -1,10 +1,15 @@
 import 'dart:async';
 
+import 'package:meta/meta.dart';
 import 'package:seisei/src/capability.dart';
+import 'package:seisei/src/emulated_tools.dart';
 import 'package:seisei/src/error.dart';
+import 'package:seisei/src/observe.dart';
 import 'package:seisei/src/provider.dart';
+import 'package:seisei/src/provider_availability.dart';
 import 'package:seisei/src/request.dart';
 import 'package:seisei/src/response.dart';
+import 'package:seisei/src/retry.dart';
 
 /// Explanation for a routing choice or rejection.
 final class RoutingDecision {
@@ -109,7 +114,7 @@ final class SeiseiRouter implements SeiseiProvider {
     final available = <ProviderAvailability>[];
     final reasons = <String>[];
     for (final provider in providers) {
-      final availability = await provider.availability();
+      final availability = await checkAvailability(provider);
       if (availability.isAvailable) {
         available.add(availability);
       } else {
@@ -141,23 +146,27 @@ final class SeiseiRouter implements SeiseiProvider {
 
   /// Generates using the first provider that satisfies the request.
   ///
-  /// Throws the last provider's [SeiseiException] when no provider can serve
-  /// the request.
+  /// When none can, throws the [SeiseiException] of the last provider that
+  /// tried, or else the reason the last one was skipped.
   @override
   Future<GenerationResponse<T>> generate<T>(
     GenerationRequest<T> request,
   ) async {
-    SeiseiException? lastFailure;
+    SeiseiException? failure;
+    SeiseiException? rejection;
 
     for (final provider in providers) {
       final _Route<T> route;
       try {
         route = await _route(provider, request);
       } on SeiseiException catch (error) {
-        lastFailure = error;
+        rejection = error;
         onDecision?.call(_rejected(provider, error));
+        if (_stopsRouting(error)) rethrow;
         continue;
       }
+      // The provider was asked whether it is available in the meantime.
+      if (request.cancellation?.isCancelled ?? false) throw _cancelled;
 
       try {
         final response = await provider.generate(route.request);
@@ -170,13 +179,13 @@ final class SeiseiRouter implements SeiseiProvider {
         );
         return response;
       } on SeiseiException catch (error) {
-        lastFailure = error;
+        failure = error;
         onDecision?.call(_failed(provider, error));
         if (_stopsRouting(error)) rethrow;
       }
     }
 
-    throw lastFailure ?? _noProviders;
+    throw failure ?? rejection ?? _noProviders;
   }
 
   /// Streams from the first provider that satisfies the request.
@@ -186,7 +195,8 @@ final class SeiseiRouter implements SeiseiProvider {
   /// router stays with that provider and passes any later error on.
   @override
   Stream<GenerationChunk<T>> stream<T>(GenerationRequest<T> request) async* {
-    SeiseiException? lastFailure;
+    SeiseiException? failure;
+    SeiseiException? rejection;
 
     for (final provider in providers) {
       final _Route<T> route;
@@ -197,17 +207,20 @@ final class SeiseiRouter implements SeiseiProvider {
           additional: {ModelCapability.streaming},
         );
       } on SeiseiException catch (error) {
-        lastFailure = error;
+        rejection = error;
         onDecision?.call(_rejected(provider, error));
+        if (_stopsRouting(error)) rethrow;
         continue;
       }
+      // The provider was asked whether it is available in the meantime.
+      if (request.cancellation?.isCancelled ?? false) throw _cancelled;
 
       final StreamIterator<GenerationChunk<T>> chunks;
       final bool hasFirst;
       try {
         chunks = StreamIterator(provider.stream(route.request));
       } on SeiseiException catch (error) {
-        lastFailure = error;
+        failure = error;
         onDecision?.call(_failed(provider, error));
         if (_stopsRouting(error)) rethrow;
         continue;
@@ -215,8 +228,8 @@ final class SeiseiRouter implements SeiseiProvider {
       try {
         hasFirst = await chunks.moveNext();
       } on SeiseiException catch (error) {
-        await chunks.cancel();
-        lastFailure = error;
+        chunks.cancel().ignore();
+        failure = error;
         onDecision?.call(_failed(provider, error));
         if (_stopsRouting(error)) rethrow;
         continue;
@@ -236,13 +249,18 @@ final class SeiseiRouter implements SeiseiProvider {
           yield chunks.current;
         }
       } finally {
-        await chunks.cancel();
+        chunks.cancel().ignore();
       }
       return;
     }
 
-    throw lastFailure ?? _noProviders;
+    throw failure ?? rejection ?? _noProviders;
   }
+
+  static const _cancelled = SeiseiException(
+    SeiseiErrorCode.cancelled,
+    'The request was cancelled.',
+  );
 
   static const _noProviders = SeiseiException(
     SeiseiErrorCode.providerUnavailable,
@@ -303,7 +321,7 @@ final class SeiseiRouter implements SeiseiProvider {
     GenerationRequest<T> request, {
     Set<ModelCapability> additional = const {},
   }) async {
-    final availability = await provider.availability();
+    final availability = await checkAvailability(provider, request);
     if (!availability.isAvailable) {
       throw SeiseiException(
         SeiseiErrorCode.providerUnavailable,
@@ -325,6 +343,18 @@ final class SeiseiRouter implements SeiseiProvider {
     final onDevice = availability.capabilities.contains(
       ModelCapability.onDeviceInference,
     );
+    // Ahead of the on-device check: which of its providers are available can
+    // change before the nested router looks again.
+    if (isRouter(provider) &&
+        request.privacyPolicy != PrivacyPolicy.cloudAllowed &&
+        !(allowCloudFallback &&
+            request.privacyPolicy == PrivacyPolicy.onDevicePreferred)) {
+      return _Route(
+        request.copyWith(privacyPolicy: PrivacyPolicy.onDeviceOnly),
+        'The nested router only uses its on-device providers.',
+      );
+    }
+
     if (onDevice) {
       return _Route(request, 'Provider runs on device.');
     }
@@ -365,3 +395,13 @@ final class _Route<T> {
   final GenerationRequest<T> request;
   final String reason;
 }
+
+/// Whether [provider] is a router, also under Seisei's own wrappers.
+@internal
+bool isRouter(SeiseiProvider provider) => switch (provider) {
+  SeiseiRouter() => true,
+  RetryingProvider(:final inner) ||
+  ObservedProvider(:final inner) ||
+  EmulatedTools(:final inner) => isRouter(inner),
+  _ => false,
+};

@@ -13,10 +13,8 @@ Flutter.
 Foundation Models needs iOS 26 or macOS 26 on a device with Apple
 Intelligence turned on.
 
-```sh
-flutter pub add seisei:^0.3.0-dev.0 seisei_apple:^0.3.0-dev.0 \
-  seisei_apple_flutter:^0.3.0-dev.0
-```
+Until 1.0 is on pub.dev, add `seisei`, `seisei_apple` and `seisei_apple_flutter` from git, as
+[Install from git](../../README.md#install-from-git) shows.
 
 <!-- readme-snippet: check -->
 ```dart
@@ -29,12 +27,9 @@ final provider = AppleFoundationModelsProvider(
 );
 
 Future<String> greet() async {
-  final response = await SeiseiClient(provider: provider).generate(
-    GenerationRequest<String>(
-      prompt: 'Reply with exactly: seisei-ok',
-      privacyPolicy: PrivacyPolicy.onDeviceOnly,
-      decode: (raw) => raw! as String,
-    ),
+  final response = await SeiseiClient(provider: provider).generateText(
+    'Reply with exactly: seisei-ok',
+    privacyPolicy: PrivacyPolicy.onDeviceOnly,
   );
   return response.value;
 }
@@ -63,7 +58,6 @@ final availability = await backend.availability();
 final response = await backend.respond(
   const AppleFoundationModelsRequest(
     prompt: 'Reply with exactly: seisei-ok',
-    mode: AppleFoundationModelsMode.system,
   ),
 );
 ```
@@ -74,8 +68,9 @@ The native bridge is intentionally narrow. It checks system-model
 availability and sends system-model prompts through
 `FoundationModels.LanguageModelSession`, with the request's instructions,
 temperature, output limit and schema. Streams share one Flutter event channel
-and are told apart by request id, so several widgets can stream at once and
-cancelling one leaves the others running. Native failures reach Dart as
+and are told apart by request id, so several widgets can stream at once,
+through one backend or several, and cancelling one leaves the others
+running. Native failures reach Dart as
 `AppleFoundationModelsBackendException`, which the provider maps onto
 `SeiseiException` codes; an unknown stream event type fails the stream with
 a kiso `DecodeException` (a wire format mismatch).

@@ -7,7 +7,7 @@ library;
 
 export 'src/action.dart';
 export 'src/apple_app_intent_manifest.dart';
-export 'src/apple_app_intent_source.dart';
+export 'src/apple_app_intent_source.dart' hide appIntentSource;
 export 'src/bridge.dart';
 export 'src/fake_bridge.dart';
 export 'src/tools.dart';

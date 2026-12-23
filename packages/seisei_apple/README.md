@@ -18,10 +18,8 @@ native plugin and `MethodChannelAppleFoundationModelsBackend`.
 Foundation Models needs iOS 26 or macOS 26 on a device with Apple
 Intelligence turned on.
 
-```sh
-flutter pub add seisei:^0.3.0-dev.0 seisei_apple:^0.3.0-dev.0 \
-  seisei_apple_flutter:^0.3.0-dev.0
-```
+Until 1.0 is on pub.dev, add `seisei`, `seisei_apple` and `seisei_apple_flutter` from git, as
+[Install from git](../../README.md#install-from-git) shows.
 
 <!-- readme-snippet: check -->
 ```dart
@@ -39,19 +37,16 @@ Future<String> summarise(String note) async {
     // For example Apple Intelligence is off; fall back or explain.
     return 'Unavailable: ${availability.reason}';
   }
-  final response = await SeiseiClient(provider: provider).generate(
-    GenerationRequest<String>(
-      prompt: 'Summarise in one line: $note',
-      privacyPolicy: PrivacyPolicy.onDeviceOnly,
-      decode: (raw) => raw! as String,
-    ),
+  final response = await SeiseiClient(provider: provider).generateText(
+    'Summarise in one line: $note',
+    privacyPolicy: PrivacyPolicy.onDeviceOnly,
   );
   return response.value;
 }
 ```
 
-Structured output works the same as on any provider: pass a schema with
-`GenerationRequest.structured`. To fall back to a cloud model when the
+Structured output works the same as on any provider: call
+`generateStructured`. To fall back to a cloud model when the
 device has no Foundation Models, put both providers in a `SeiseiRouter`.
 
 
@@ -74,7 +69,7 @@ dart run bin/local_afm_smoke.dart --stream
 
 That command uses `FmCliBackend`, `AppleFoundationModelsProvider`, and
 `SeiseiClient` to send the prompt through the local system model. A passing run
-prints `providerId: apple_system` and `response: seisei-ok`. The `--schema`
+prints `providerId: apple_foundation_models` and `response: seisei-ok`. The `--schema`
 variant sends an `ObjectSchema` (the CLI backend writes it to a temporary
 FoundationModels schema file for `fm --schema`) and expects
 `response: seisei-schema-ok`. The `--stream` variant verifies that
@@ -86,18 +81,20 @@ into `GenerationChunk.partialValue` while raw snapshots remain available in
 
 ### Private Cloud Compute
 
-`AppleFoundationModelsMode` has only `system`. Private Cloud Compute is left
-out of the Dart API until the native bridge can reach it: the public
-FoundationModels SDK has no PCC model type to compile against, and the `fm`
-CLI reaches PCC only from an interactive terminal.
+Only the on-device system model is supported. Since iOS 27 and macOS 27,
+FoundationModels also has a public
+[`PrivateCloudComputeLanguageModel`](https://developer.apple.com/documentation/foundationmodels/privatecloudcomputelanguagemodel).
+Apps need Apple's managed `com.apple.developer.private-cloud-compute`
+entitlement to use it, and the native bridge does not reach it yet. It would
+be a provider of its own, because requests leave the device.
 
-The repository keeps machine probes for when that changes.
+The repository keeps machine probes for `fm` and the SDK.
 `tool/local_pcc_interactive_smoke.zsh` checks direct `fm --model pcc` access
 from a real terminal PTY, `tool/local_afm_pcc_context_matrix.zsh` checks
 direct system and PCC access alongside the Seisei system-model smoke,
 `dart tool/validate.dart --local-pcc` runs the `fm` PCC probes from a Dart
 subprocess, and `tool/foundation_models_pcc_sdk_audit.zsh` checks whether the
-local SDK has gained a public PCC model API.
+local SDK has the public PCC model API.
 
 For a minimal Flutter host and calling the native bridge directly, see
 `seisei_apple_flutter`.
@@ -120,24 +117,35 @@ const schema = ObjectSchema(
 final provider = AppleFoundationModelsProvider(
   backend: MethodChannelAppleFoundationModelsBackend(),
 );
-final response = await SeiseiClient(provider: provider).generate(
-  GenerationRequest<String>(
-    prompt: 'Reply as JSON with title, count, and published fields.',
-    schema: schema,
-    instructions: 'Keep titles under five words.',
-    options: const GenerationOptions(temperature: 0.2),
-    decode: (rawValue) {
-      final object = schema.checkOutput(rawValue);
-      return object['title']! as String;
-    },
-  ),
+final response = await SeiseiClient(provider: provider).generateStructured(
+  prompt: 'Draft a post about hiking.',
+  schema: schema,
+  fromJson: (json) => json['title']! as String,
+  instructions: 'Keep titles under five words.',
+  options: const GenerationOptions(temperature: 0.2),
 );
 ```
 
 The native bridge in `seisei_apple_flutter` is intentionally narrow; see its
-README for what it sends. Conversations with earlier turns in `messages`, stop sequences, seeds and
-tools are rejected as unsupported capabilities, so a `SeiseiRouter` moves
-those requests to another provider.
+README for what it sends. Conversations with earlier turns in `messages`,
+images, stop sequences, seeds and tools are rejected as unsupported
+capabilities, so a `SeiseiRouter` moves those requests to another provider.
+
+### Errors
+
+Guardrail violations and refusals are `refused`, rate and concurrency limits
+are `rateLimited`, a request over the context window is
+`contextLengthExceeded`, a native timeout is `timeout`, and native decoding
+failures are `decodeFailed`. A schema the model cannot generate, such as one
+with `Schema.json`, is `unsupportedCapability`. Anything else, such as Apple
+Intelligence being off, is `providerUnavailable`, so a router can fall back.
+
+`availability()` never throws: on a platform without the plugin or the `fm`
+CLI, the provider is unavailable, so it is safe in a router everywhere.
+
+Foundation Models cuts a reply off at `maxOutputTokens` without saying so, so
+a request that sets it gets a `null` finish reason. It takes a temperature
+from 0 to 1; a higher one is sent as 1.
 
 ### Multi-turn sessions
 
@@ -152,17 +160,13 @@ final provider = AppleFoundationModelsProvider(
 final chat = provider.openSession();
 try {
   await chat.generate(
-    GenerationRequest<String>(
-      prompt: 'My name is Ada.',
+    GenerationRequest.text(
+      'My name is Ada.',
       instructions: 'Answer in one sentence.',
-      decode: (rawValue) => rawValue! as String,
     ),
   );
   final reply = await chat.generate(
-    GenerationRequest<String>(
-      prompt: 'What is my name?',
-      decode: (rawValue) => rawValue! as String,
-    ),
+    GenerationRequest.text('What is my name?'),
   );
   print(reply.value);
 } finally {
@@ -173,6 +177,25 @@ try {
 The session keeps the instructions of its first request, and its requests
 must not overlap. `FmCliBackend` has no sessions, so a session on it fails
 with `unsupportedCapability`.
+
+### Tools
+
+Foundation Models in Seisei has structured output but no native tool
+calling. Wrap the provider with `withEmulatedTools()` from `seisei` and
+`client.run` with tools works on the device:
+
+```dart
+final provider = AppleFoundationModelsProvider(
+  backend: MethodChannelAppleFoundationModelsBackend(),
+).withEmulatedTools();
+final run = SeiseiClient(provider: provider).run(request, tools: [weather]);
+```
+
+Each step is one guided generation whose schema is a tagged union: call one
+tool with its arguments, or answer. The conversation so far, tool results
+included, is written into the prompt, so wrap the plain provider rather
+than an `openSession()` one. Foundation Models wants a name for every object
+in a schema; one without a `name` is named after its path.
 
 ### Structured streaming
 
@@ -188,9 +211,6 @@ and optional fields.
 If you want the typed Seisei client layer, add a direct `seisei` dependency in
 the host app and build `AppleFoundationModelsProvider` on top of the native
 backend.
-`AppleFoundationModelsProvider.schemaPathMetadataKey` and
-`FoundationModelsSchemaEncoder.metadataForFile` are deprecated and removed in
-`0.4.0`; set `GenerationRequest.schema` instead.
 
 CI tests use fake backends; `/usr/bin/fm` and local Apple Foundation Models
 are optional validation only.

@@ -2,15 +2,18 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:seisei/seisei.dart';
 import 'package:seisei_android/seisei_android.dart';
 
 /// [GeminiNanoBackend] that talks to the Android plugin over platform
 /// channels.
 ///
 /// Generation streams share one event channel and carry a request id, so
-/// several can run at once and cancelling one stops only its native job.
-/// On any platform other than Android, [status] reports
-/// [GeminiNanoStatus.unsupportedOs].
+/// several can run at once and cancelling one stops only its native job,
+/// across every backend on the same channels. Listeners to [download] share
+/// one download. On any platform other than Android, [status] reports
+/// [GeminiNanoStatus.unsupportedOs] and [download] fails with
+/// `NOT_AVAILABLE`.
 final class MethodChannelGeminiNanoBackend implements GeminiNanoBackend {
   /// Creates a platform-channel backend.
   MethodChannelGeminiNanoBackend({
@@ -37,20 +40,17 @@ final class MethodChannelGeminiNanoBackend implements GeminiNanoBackend {
   final MethodChannel _channel;
   final EventChannel _streamChannel;
   final EventChannel _downloadChannel;
-  int _nextRequestId = 0;
+  late final _StreamHub _hub = _StreamHub.of(_channel, _streamChannel);
 
-  /// Open streams by request id.
-  final _streams = <int, StreamController<String>>{};
+  /// The running download of each download channel.
+  static final _downloads = <String, _Download>{};
 
-  /// The shared stream subscription, open while any stream is.
-  // ignore: cancel_subscriptions, cancelled in _stopEventsIfIdle.
-  StreamSubscription<Object?>? _events;
+  bool get _isAndroid =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   @override
   Future<GeminiNanoStatus> status(GeminiNanoConfig config) async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
-      return GeminiNanoStatus.unsupportedOs;
-    }
+    if (!_isAndroid) return GeminiNanoStatus.unsupportedOs;
     final String? name;
     try {
       name = await _channel.invokeMethod<String>('status', _config(config));
@@ -65,95 +65,79 @@ final class MethodChannelGeminiNanoBackend implements GeminiNanoBackend {
 
   @override
   Stream<GeminiNanoDownloadEvent> download(GeminiNanoConfig config) {
-    return _downloadChannel
-        .receiveBroadcastStream(_config(config))
-        .transform(
-          StreamTransformer<Object?, Object?>.fromHandlers(
-            handleError: (error, stackTrace, sink) => sink.addError(
-              error is PlatformException ? _exception(error) : error,
-              stackTrace,
-            ),
+    return Stream.multi((listener) {
+      void fail(GeminiNanoException error) {
+        listener.addError(error);
+        unawaited(listener.close());
+      }
+
+      if (!_isAndroid) {
+        fail(
+          const GeminiNanoException(
+            'NOT_AVAILABLE',
+            'Gemini Nano runs on Android only.',
           ),
-        )
-        .map((event) {
-          final map = event! as Map<Object?, Object?>;
-          return GeminiNanoDownloadEvent(
-            GeminiNanoDownloadPhase.values.byName(map['type']! as String),
-            bytesDownloaded: (map['bytes'] as num?)?.toInt() ?? 0,
-          );
-        });
+        );
+        return;
+      }
+      final name = _downloadChannel.name;
+      final download = _downloads[name] ??= _Download(
+        _downloadChannel,
+        config,
+        onEnd: () => _downloads.remove(name),
+      );
+      if (!download.isFor(config)) {
+        fail(
+          const GeminiNanoException('BUSY', 'Another model is downloading.'),
+        );
+        return;
+      }
+      final events = download.events.listen(
+        listener.add,
+        onError: listener.addError,
+        onDone: listener.close,
+      );
+      listener.onCancel = events.cancel;
+    });
   }
 
   @override
-  Future<void> warmup(GeminiNanoConfig config) =>
-      _invoke<void>('warmup', _config(config));
+  Future<void> warmup(GeminiNanoConfig config) async {
+    try {
+      await _channel.invokeMethod<void>('warmup', _config(config));
+    } on PlatformException catch (error) {
+      throw _exception(error);
+    }
+  }
 
   @override
-  Future<String> generate(GeminiNanoRequest request) async {
-    final requestId = _nextRequestId++;
+  Future<GeminiNanoReply> generate(GeminiNanoRequest request) async {
+    final requestId = _hub.nextRequestId();
     var finished = false;
     unawaited(
       request.abortTrigger?.then((_) async {
-        if (!finished) await _cancelNative(requestId);
+        if (!finished) await _hub.cancelNative(requestId);
       }),
     );
     try {
-      final text = await _invoke<String>(
+      final reply = await _channel.invokeMapMethod<String, Object?>(
         'generate',
         _arguments(request, requestId),
       );
-      return text ?? '';
+      return GeminiNanoReply(
+        '${reply?['text'] ?? ''}',
+        finishReason: _finishReason(reply?['finishReason']),
+      );
+    } on PlatformException catch (error) {
+      throw _exception(error);
     } finally {
       finished = true;
     }
   }
 
   @override
-  Stream<String> stream(GeminiNanoRequest request) {
-    final requestId = _nextRequestId++;
-    late final StreamController<String> controller;
-    controller = StreamController<String>(
-      onListen: () {
-        _streams[requestId] = controller;
-        // Listen before starting so no early event is missed.
-        _events ??= _streamChannel.receiveBroadcastStream().listen(
-          _onEvent,
-          onError: _onChannelError,
-        );
-        unawaited(_start(request, requestId));
-      },
-      onCancel: () async {
-        if (_streams.remove(requestId) != null) {
-          _stopEventsIfIdle();
-          await _cancelNative(requestId);
-        }
-      },
-    );
-    return controller.stream;
-  }
-
-  Future<void> _start(GeminiNanoRequest request, int requestId) async {
-    try {
-      await _invoke<void>('startStream', _arguments(request, requestId));
-    } on Object catch (error, stackTrace) {
-      _finish(requestId, error: error, stackTrace: stackTrace);
-    }
-  }
-
-  Future<T?> _invoke<T>(String method, Map<String, Object?> arguments) async {
-    try {
-      return await _channel.invokeMethod<T>(method, arguments);
-    } on PlatformException catch (error) {
-      throw _exception(error);
-    }
-  }
-
-  Map<String, Object?> _config(GeminiNanoConfig config) {
-    return {
-      'preference': config.preference.name,
-      'releaseStage': config.releaseStage.name,
-    };
-  }
+  Stream<GeminiNanoReply> stream(GeminiNanoRequest request) =>
+      _hub.stream((requestId) => _arguments(request, requestId));
 
   Map<String, Object?> _arguments(GeminiNanoRequest request, int requestId) {
     return {
@@ -166,8 +150,139 @@ final class MethodChannelGeminiNanoBackend implements GeminiNanoBackend {
       'maxOutputTokens': ?request.maxOutputTokens,
     };
   }
+}
 
-  Future<void> _cancelNative(int requestId) async {
+Map<String, Object?> _config(GeminiNanoConfig config) {
+  return {
+    'preference': config.preference.name,
+    'releaseStage': config.releaseStage.name,
+  };
+}
+
+GeminiNanoException _exception(PlatformException error) =>
+    GeminiNanoException(error.code, error.message);
+
+FinishReason? _finishReason(Object? name) =>
+    FinishReason.values.asNameMap()[name];
+
+/// One native download, shared by everyone who listens for it. An event
+/// channel serves one listener at a time.
+final class _Download {
+  _Download(EventChannel channel, this._target, {required this._onEnd}) {
+    _native = channel
+        .receiveBroadcastStream(_config(_target))
+        .listen(_onEvent, onError: _onError, onDone: _end);
+  }
+
+  final GeminiNanoConfig _target;
+  final void Function() _onEnd;
+  late final StreamSubscription<Object?> _native;
+  late final _events = StreamController<GeminiNanoDownloadEvent>.broadcast(
+    onCancel: _end,
+  );
+  var _ended = false;
+
+  Stream<GeminiNanoDownloadEvent> get events => _events.stream;
+
+  /// Whether this downloads the model [config] selects.
+  bool isFor(GeminiNanoConfig config) =>
+      config.preference == _target.preference &&
+      config.releaseStage == _target.releaseStage;
+
+  void _onEvent(Object? event) {
+    final map = event! as Map<Object?, Object?>;
+    _events.add(
+      GeminiNanoDownloadEvent(
+        GeminiNanoDownloadPhase.values.byName(map['type']! as String),
+        bytesDownloaded: (map['bytes'] as num?)?.toInt() ?? 0,
+      ),
+    );
+  }
+
+  /// A failed download is over, whatever failed.
+  void _onError(Object error, StackTrace stackTrace) {
+    _events.addError(
+      error is PlatformException ? _exception(error) : error,
+      stackTrace,
+    );
+    _end();
+  }
+
+  void _end() {
+    if (_ended) return;
+    _ended = true;
+    _onEnd();
+    unawaited(_native.cancel());
+    unawaited(_events.close());
+  }
+}
+
+/// The request ids and open streams of one pair of channels.
+///
+/// The native plugin keeps one table of jobs and one event listener per
+/// engine, so every backend on the same channels has to share this too.
+final class _StreamHub {
+  _StreamHub(this._channel, this._streamChannel);
+
+  factory _StreamHub.of(MethodChannel channel, EventChannel streamChannel) =>
+      _hubs.putIfAbsent(
+        (channel.name, streamChannel.name),
+        () => _StreamHub(channel, streamChannel),
+      );
+
+  static final _hubs = <(String, String), _StreamHub>{};
+
+  final MethodChannel _channel;
+  final EventChannel _streamChannel;
+  int _nextRequestId = 0;
+
+  /// Open streams by request id.
+  final _streams = <int, StreamController<GeminiNanoReply>>{};
+
+  /// The shared stream subscription, open while any stream is.
+  // ignore: cancel_subscriptions, cancelled in _stopEventsIfIdle.
+  StreamSubscription<Object?>? _events;
+
+  int nextRequestId() => _nextRequestId++;
+
+  Stream<GeminiNanoReply> stream(
+    Map<String, Object?> Function(int id) arguments,
+  ) {
+    final requestId = nextRequestId();
+    late final StreamController<GeminiNanoReply> controller;
+    controller = StreamController<GeminiNanoReply>(
+      onListen: () {
+        _streams[requestId] = controller;
+        // Listen before starting so no early event is missed.
+        _events ??= _streamChannel.receiveBroadcastStream().listen(
+          _onEvent,
+          onError: _onChannelError,
+        );
+        unawaited(_start(requestId, arguments(requestId)));
+      },
+      onCancel: () async {
+        if (_streams.remove(requestId) != null) {
+          _stopEventsIfIdle();
+          await cancelNative(requestId);
+        }
+      },
+    );
+    return controller.stream;
+  }
+
+  Future<void> _start(int requestId, Map<String, Object?> arguments) async {
+    try {
+      await _channel.invokeMethod<void>('startStream', arguments);
+    } on Object catch (error, stackTrace) {
+      _finish(
+        requestId,
+        error: error is PlatformException ? _exception(error) : error,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
+  Future<void> cancelNative(int requestId) async {
     try {
       await _channel.invokeMethod<void>('cancel', {'requestId': requestId});
     } on Object {
@@ -182,8 +297,14 @@ final class MethodChannelGeminiNanoBackend implements GeminiNanoBackend {
     if (requestId == null || controller == null) return;
     switch (event['type']) {
       case 'chunk':
-        controller.add('${event['text'] ?? ''}');
+        controller.add(GeminiNanoReply('${event['text'] ?? ''}'));
       case 'done':
+        controller.add(
+          GeminiNanoReply(
+            '',
+            finishReason: _finishReason(event['finishReason']),
+          ),
+        );
         _finish(requestId);
       case 'error':
         _finish(
@@ -217,7 +338,4 @@ final class MethodChannelGeminiNanoBackend implements GeminiNanoBackend {
     _events = null;
     unawaited(events?.cancel());
   }
-
-  GeminiNanoException _exception(PlatformException error) =>
-      GeminiNanoException(error.code, error.message);
 }

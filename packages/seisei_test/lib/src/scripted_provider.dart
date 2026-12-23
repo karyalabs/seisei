@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:seisei/provider.dart';
 import 'package:seisei/seisei.dart';
 
 /// One scripted reply of a [ScriptedProvider].
@@ -7,14 +8,14 @@ final class ScriptedReply {
   /// A reply whose raw value is decoded through the request's decoder.
   ///
   /// When streamed, each of [deltas] is emitted as a text chunk before the
-  /// final chunk.
-  const ScriptedReply.value(this.rawValue, {this.deltas = const []})
+  /// final chunk. [usage] is reported with the reply.
+  const ScriptedReply.value(this.rawValue, {this.deltas = const [], this.usage})
     : toolCalls = const [],
       error = null,
       hangs = false;
 
   /// A reply in which the model only calls tools.
-  const ScriptedReply.toolCalls(this.toolCalls)
+  const ScriptedReply.toolCalls(this.toolCalls, {this.usage})
     : rawValue = null,
       deltas = const [],
       error = null,
@@ -29,6 +30,7 @@ final class ScriptedReply {
     this.deltas = const [],
   }) : rawValue = null,
        toolCalls = const [],
+       usage = null,
        hangs = false;
 
   /// A reply that never arrives, until the request's timeout or
@@ -38,6 +40,7 @@ final class ScriptedReply {
   const ScriptedReply.hang({this.deltas = const []})
     : rawValue = null,
       toolCalls = const [],
+      usage = null,
       error = null,
       hangs = true;
 
@@ -49,6 +52,9 @@ final class ScriptedReply {
 
   /// Tool calls the model makes.
   final List<ToolCall> toolCalls;
+
+  /// Token usage the reply reports.
+  final GenerationUsage? usage;
 
   /// Failure to throw.
   final SeiseiException? error;
@@ -64,8 +70,17 @@ final class ScriptedReply {
 /// router fallback while streaming. It honours
 /// [GenerationRequest.timeout] and [GenerationRequest.cancellation] like a
 /// real provider, so [ScriptedReply.hang] can test both.
+///
+/// Like a real provider it refuses a request while it is not [available],
+/// when a capability is missing, or, for a scripted cloud provider, when the
+/// privacy policy keeps the request on the device. A refused request uses up
+/// no reply.
 final class ScriptedProvider implements SeiseiProvider {
   /// Creates a provider that replies with [replies] in order.
+  ///
+  /// By default it is an on-device model that streams, calls tools and
+  /// writes structured output. To script a cloud model, pass [capabilities]
+  /// without [ModelCapability.onDeviceInference].
   ScriptedProvider({
     required this.id,
     required List<ScriptedReply> replies,
@@ -78,6 +93,7 @@ final class ScriptedProvider implements SeiseiProvider {
              ModelCapability.streaming,
              ModelCapability.toolCalling,
              ModelCapability.multiTurn,
+             ModelCapability.onDeviceInference,
            },
        _replies = List.of(replies);
 
@@ -107,25 +123,27 @@ final class ScriptedProvider implements SeiseiProvider {
   Future<GenerationResponse<T>> generate<T>(
     GenerationRequest<T> request,
   ) async {
-    final reply = _next(request);
+    final reply = await _next(request);
     if (reply.error case final error?) throw error;
     if (reply.hangs) await _hang(request);
     if (reply.toolCalls.isNotEmpty) {
       return GenerationResponse<T>.toolCalls(
         toolCalls: reply.toolCalls,
         providerId: id,
+        usage: reply.usage,
       );
     }
     return GenerationResponse<T>(
-      value: request.decode(reply.rawValue),
+      value: request.decodeValue(reply.rawValue),
       providerId: id,
+      usage: reply.usage,
       rawValue: reply.rawValue,
     );
   }
 
   @override
   Stream<GenerationChunk<T>> stream<T>(GenerationRequest<T> request) async* {
-    final reply = _next(request);
+    final reply = await _next(request, streaming: true);
     for (final delta in reply.deltas) {
       yield GenerationChunk<T>(providerId: id, delta: delta, rawValue: delta);
     }
@@ -133,8 +151,12 @@ final class ScriptedProvider implements SeiseiProvider {
     if (reply.hangs) await _hang(request);
     yield GenerationChunk<T>(
       providerId: id,
-      value: reply.toolCalls.isEmpty ? request.decode(reply.rawValue) : null,
+      value: reply.toolCalls.isEmpty
+          ? request.decodeValue(reply.rawValue)
+          : null,
       toolCalls: reply.toolCalls,
+      finishReason: reply.toolCalls.isEmpty ? null : FinishReason.toolCalls,
+      usage: reply.usage,
       rawValue: reply.rawValue,
       isDone: true,
     );
@@ -155,18 +177,15 @@ final class ScriptedProvider implements SeiseiProvider {
     }
   }
 
-  ScriptedReply _next<T>(GenerationRequest<T> request) {
+  Future<ScriptedReply> _next<T>(
+    GenerationRequest<T> request, {
+    bool streaming = false,
+  }) async {
     GenerationAbort(cancellation: request.cancellation)
       ..throwIfAborted()
       ..close();
     requests.add(request);
-    final unsupported = request.requiredCapabilities.difference(capabilities);
-    if (unsupported.isNotEmpty) {
-      throw UnsupportedCapabilityException(
-        providerId: id,
-        unsupportedCapabilities: unsupported,
-      );
-    }
+    await checkCanServe(request, streaming: streaming);
     if (_replies.isEmpty) {
       throw StateError('ScriptedProvider "$id" has no replies left.');
     }

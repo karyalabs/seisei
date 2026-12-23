@@ -31,11 +31,19 @@ final class FmCliBackend implements AppleFoundationModelsBackend {
 
   @override
   Future<AppleFoundationModelsAvailability> availability() async {
-    final result = await _processRunner(executable, [
-      'available',
-      '--model',
-      'system',
-    ]);
+    final ProcessResult result;
+    try {
+      result = await _processRunner(executable, [
+        'available',
+        '--model',
+        'system',
+      ]);
+    } on ProcessException catch (error) {
+      return AppleFoundationModelsAvailability(
+        systemAvailable: false,
+        reason: 'Could not run $executable: ${error.message}',
+      );
+    }
     final output = _normalizeOutput('${result.stdout}\n${result.stderr}');
     return AppleFoundationModelsAvailability(
       systemAvailable: output.contains('System model available'),
@@ -87,7 +95,7 @@ final class FmCliBackend implements AppleFoundationModelsBackend {
         throw ProcessException(executable, args, stderr, exitCode);
       }
 
-      yield {'done': true, 'value': chunks.join().trim()};
+      yield AppleFoundationModelsDone(chunks.join().trim());
     } finally {
       await schema.close();
     }
@@ -131,14 +139,14 @@ final class FmCliBackend implements AppleFoundationModelsBackend {
 }
 
 /// The schema file the CLI reads: written from
-/// [AppleFoundationModelsRequest.schema] and deleted afterwards, or the
-/// legacy [AppleFoundationModelsRequest.schemaPath], left alone.
+/// [AppleFoundationModelsRequest.schema] and deleted afterwards. The path is
+/// `null` without a schema.
 final class _SchemaFile {
   const _SchemaFile(this.path, this._directory);
 
   static Future<_SchemaFile> open(AppleFoundationModelsRequest request) async {
     final schema = request.schema;
-    if (schema == null) return _SchemaFile(request.schemaPath, null);
+    if (schema == null) return const _SchemaFile(null, null);
     final directory = await Directory.systemTemp.createTemp(
       'seisei_afm_schema_',
     );

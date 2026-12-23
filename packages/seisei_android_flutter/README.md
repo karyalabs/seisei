@@ -19,12 +19,14 @@ final provider = GeminiNanoProvider(
 );
 
 Future<String> reply(String prompt) async {
-  final response = await SeiseiClient(provider: provider).generate(
-    GenerationRequest<String>(prompt: prompt, decode: (raw) => raw! as String),
-  );
+  final response = await SeiseiClient(
+    provider: provider,
+  ).generateText(prompt);
   return response.value;
 }
 ```
 
 The plugin keeps one ML Kit `GenerativeModel` per preference and release
-stage, and cancelling a stream subscription cancels its native job.
+stage, and cancelling a stream subscription cancels its native job. Several
+backends can run at once. Everyone who listens to `download()` shares one
+download; asking for another model meanwhile fails with `BUSY`.

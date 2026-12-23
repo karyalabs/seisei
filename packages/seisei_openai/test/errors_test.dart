@@ -41,6 +41,7 @@ void main() {
 
   group('HTTP status', () {
     for (final (status, code) in [
+      (400, SeiseiErrorCode.invalidRequest),
       (401, SeiseiErrorCode.unauthorized),
       (403, SeiseiErrorCode.unauthorized),
       (408, SeiseiErrorCode.timeout),
@@ -54,15 +55,47 @@ void main() {
           throwsSeiseiError(code),
         );
       });
-
-      test('should map $status to ${code.name} when streaming', () async {
-        server.enqueue(JsonReply(const {}, statusCode: status));
-        await expectLater(
-          provider.stream(_request()).drain<void>(),
-          throwsSeiseiError(code),
-        );
-      });
     }
+
+    test('should tell a used-up quota and a long prompt apart', () async {
+      final usedUp = isA<RateLimitedException>()
+          .having((error) => error.isQuota, 'isQuota', isTrue)
+          .having((error) => error.isRetryable, 'isRetryable', isFalse);
+      for (final (code, matcher) in [
+        ('insufficient_quota', usedUp),
+        ('credit_balance_exhausted', usedUp),
+        ('project_spend_limit_exceeded', usedUp),
+        (
+          'context_length_exceeded',
+          isSeiseiError(SeiseiErrorCode.contextLengthExceeded),
+        ),
+        ('cyber_policy', isSeiseiError(SeiseiErrorCode.refused)),
+        ('content_filter', isSeiseiError(SeiseiErrorCode.refused)),
+      ]) {
+        server.enqueue(
+          JsonReply({
+            'error': {'code': code, 'message': 'No.'},
+          }, statusCode: matcher == usedUp ? 429 : 400),
+        );
+        await expectLater(provider.generate(_request()), throwsA(matcher));
+      }
+    });
+
+    test('should read the type when the code repeats the status', () async {
+      server.enqueue(
+        const JsonReply({
+          'error': {
+            'code': 400,
+            'message': 'request (40090 tokens) exceeds the context size',
+            'type': 'exceed_context_size_error',
+          },
+        }, statusCode: 400),
+      );
+      await expectLater(
+        provider.generate(_request()),
+        throwsSeiseiError(SeiseiErrorCode.contextLengthExceeded),
+      );
+    });
 
     test('should map 429 to a rate limit with Retry-After', () async {
       server.enqueue(
@@ -154,6 +187,40 @@ void main() {
       );
     });
 
+    test('should read content sent as a list of parts', () async {
+      const parts = [
+        {'type': 'thinking', 'thinking': <Object?>[]},
+        {'type': 'text', 'text': 'Hel'},
+        {'type': 'text', 'text': 'lo'},
+      ];
+      server
+        ..enqueue(
+          const JsonReply({
+            'choices': [
+              {
+                'message': {'content': parts, 'refusal': ''},
+                'finish_reason': 'stop',
+              },
+            ],
+          }),
+        )
+        ..enqueue(
+          const SseReply([
+            {
+              'choices': [
+                {
+                  'delta': {'content': parts},
+                  'finish_reason': 'stop',
+                },
+              ],
+            },
+          ]),
+        );
+
+      expect((await provider.generate(_request())).value, 'Hello');
+      expect((await provider.stream(_request()).last).value, 'Hello');
+    });
+
     test('should wrap decoder errors as decodeFailed', () async {
       server.enqueue(JsonReply(completionBody(content: 'text')));
       await expectLater(
@@ -200,12 +267,12 @@ void main() {
     expect(server.requests, isEmpty);
   });
 
-  test('should map a dropped stream to provider unavailable', () async {
+  test('should map a dropped stream to a network failure', () async {
     server.enqueue(DroppedSseReply([chunkBody(content: 'Hel')]));
 
     await expectLater(
       provider.stream(_request()).drain<void>(),
-      throwsSeiseiError(SeiseiErrorCode.providerUnavailable),
+      throwsSeiseiError(SeiseiErrorCode.network),
     );
   });
 

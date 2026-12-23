@@ -13,8 +13,8 @@ final class AppleAppShortcutDefinition {
     required this.systemImageName,
   });
 
-  /// App Shortcut phrases. Use `\(.applicationName)` where the app name should
-  /// be interpolated by App Intents.
+  /// App Shortcut phrases. Each one must hold `\(.applicationName)`, which
+  /// App Intents replaces with the app's name.
   final List<String> phrases;
 
   /// Short title shown by Apple system surfaces.
@@ -52,232 +52,288 @@ abstract final class AppleAppIntentSourceGenerator {
   /// an app, extension, framework, or package target that Xcode compiles and
   /// indexes. This keeps Seisei's Dart contract generic while still giving
   /// Flutter/Dart apps a build-time path to native App Intents.
+  ///
+  /// Throws an [AppleAppIntentSourceException] when the action cannot be an
+  /// App Intent, for example because it is [AppActionExposure.toolOnly].
   static String sourceForAction(
     AppActionDefinition action, {
     String? typeName,
-    AppleAppShortcutDefinition? shortcut,
+    String accessLevel = 'public',
+  }) => appIntentSource(
+    action,
+    typeName: typeName,
+    accessLevel: accessLevel,
+    declaredTypes: {},
+  );
+
+  /// Returns Swift source for the app's one `AppShortcutsProvider`, with
+  /// [shortcuts] keyed by the Swift type name of the intent each one runs.
+  ///
+  /// Apple allows a single provider with at most ten shortcuts in an app.
+  /// Throws an [AppleAppIntentSourceException] when there are more, or when a
+  /// phrase leaves out the app's name.
+  static String sourceForShortcuts(
+    Map<String, AppleAppShortcutDefinition> shortcuts, {
+    String typeName = 'SeiseiAppShortcuts',
     String accessLevel = 'public',
   }) {
-    final issues = <String>[];
-    final resolvedTypeName = typeName ?? typeNameForActionId(action.id);
-    if (!_isSwiftIdentifier(resolvedTypeName)) {
-      issues.add('typeName: Swift type names must be valid identifiers');
-    }
-    if (!_isSwiftIdentifier(accessLevel)) {
-      issues.add('accessLevel: Swift access levels must be valid identifiers');
-    }
-
-    final parameters = _parseParameters(action.parameters, issues);
+    final issues = <String>[
+      if (shortcuts.length > 10)
+        'shortcuts: an app can have at most 10 App Shortcuts, not '
+            '${shortcuts.length}',
+      for (final MapEntry(:key, :value) in shortcuts.entries) ...[
+        if (value.phrases.isEmpty) '$key: an App Shortcut needs a phrase',
+        for (final phrase in value.phrases)
+          if (!phrase.contains(_applicationName))
+            '$key: phrase "$phrase" must contain $_applicationName',
+      ],
+    ];
     if (issues.isNotEmpty) {
       throw AppleAppIntentSourceException(List.unmodifiable(issues));
     }
 
-    final lines = <String>[
+    final lines = [
       'import AppIntents',
-      'import SeiseiAppleIntents',
       '',
+      '$accessLevel struct $typeName: AppShortcutsProvider {',
+      '    $accessLevel static var appShortcuts: [AppShortcut] {',
+      for (final MapEntry(:key, :value) in shortcuts.entries) ...[
+        '        AppShortcut(',
+        '            intent: $key(),',
+        '            phrases: ['
+            '${value.phrases.map(_swiftPhraseLiteral).join(', ')}],',
+        '            shortTitle: ${_swiftStringLiteral(value.shortTitle)},',
+        '            systemImageName: '
+            '${_swiftStringLiteral(value.systemImageName)}',
+        '        )',
+      ],
+      '    }',
+      '}',
     ];
-
-    final emittedEnumTypeNames = <String>{};
-    for (final parameter in parameters) {
-      final enumSource = parameter.enumSource(accessLevel);
-      if (enumSource == null) {
-        continue;
-      }
-      if (emittedEnumTypeNames.add(parameter.enumDefinition!.typeName)) {
-        lines
-          ..add(enumSource)
-          ..add('');
-      }
-    }
-
-    lines
-      ..add('$accessLevel struct $resolvedTypeName: AppIntent {')
-      ..add(
-        '    $accessLevel static let title: LocalizedStringResource = '
-        '${_swiftStringLiteral(action.title)}',
-      )
-      ..add(
-        '    $accessLevel static let description = '
-        'IntentDescription(${_swiftStringLiteral(action.description)})',
-      )
-      ..add('');
-
-    for (final parameter in parameters) {
-      lines
-        ..add('    @Parameter(title: ${_swiftStringLiteral(parameter.title)})')
-        ..add(
-          '    $accessLevel var ${parameter.name}: '
-          '${parameter.swiftDeclarationType}',
-        )
-        ..add('');
-    }
-
-    lines
-      ..add('    @AppDependency')
-      ..add('    private var executor: SeiseiAppIntentExecutor')
-      ..add('')
-      ..add('    $accessLevel init() {')
-      ..add(
-        '        self._executor = AppDependency(default: '
-        'SeiseiAppIntentExecutor.unconfigured(actionID: '
-        '${_swiftStringLiteral(action.id)}))',
-      )
-      ..add('    }')
-      ..add('');
-
-    if (parameters.isNotEmpty) {
-      lines.add(
-        '    $accessLevel init('
-        '${[...parameters.map((parameter) => parameter.initializerParameter), 'executor: SeiseiAppIntentExecutor'].join(', ')}) {',
-      );
-      for (final parameter in parameters) {
-        lines.add('        self.${parameter.name} = ${parameter.name}');
-      }
-      lines
-        ..add('        self._executor = AppDependency(default: executor)')
-        ..add('    }')
-        ..add('');
-    } else {
-      lines
-        ..add('    $accessLevel init(executor: SeiseiAppIntentExecutor) {')
-        ..add('        self._executor = AppDependency(default: executor)')
-        ..add('    }')
-        ..add('');
-    }
-
-    lines
-      ..add(
-        '    $accessLevel func perform() async throws -> some IntentResult {',
-      )
-      ..add('        _ = try await executor.run(seiseiInvocation())')
-      ..add('        return .result()')
-      ..add('    }')
-      ..add('')
-      ..add(
-        '    $accessLevel func seiseiInvocation() -> '
-        'SeiseiAppIntentInvocation {',
-      )
-      ..add('        SeiseiAppIntentBridge.invocation(')
-      ..add('            actionID: ${_swiftStringLiteral(action.id)},')
-      ..add('            arguments: ${_argumentsExpression(parameters)}')
-      ..add('        )')
-      ..add('    }')
-      ..add('}');
-
-    if (shortcut != null) {
-      lines
-        ..add('')
-        ..add(
-          '$accessLevel struct ${resolvedTypeName}Shortcuts: '
-          'AppShortcutsProvider {',
-        )
-        ..add('    $accessLevel static var appShortcuts: [AppShortcut] {')
-        ..add('        AppShortcut(')
-        ..add('            intent: $resolvedTypeName(),')
-        ..add(
-          '            phrases: ['
-          '${shortcut.phrases.map(_swiftStringLiteral).join(', ')}],',
-        )
-        ..add(
-          '            shortTitle: ${_swiftStringLiteral(shortcut.shortTitle)},',
-        )
-        ..add(
-          '            systemImageName: '
-          '${_swiftStringLiteral(shortcut.systemImageName)}',
-        )
-        ..add('        )')
-        ..add('    }')
-        ..add('}');
-    }
-
     return '${lines.join('\n')}\n';
   }
+}
 
-  static List<_AppleAppIntentParameter> _parseParameters(
-    Map<String, Object?> schema,
-    List<String> issues,
-  ) {
-    if (schema.isEmpty) {
-      return const [];
-    }
-    if (schema['type'] != 'object') {
-      issues.add(
-        'parameters: App Intent source generation requires object JSON schema '
-        'parameters',
-      );
-      return const [];
-    }
-
-    final properties = schema['properties'];
-    if (properties is! Map) {
-      issues.add('properties: object parameter schemas must define properties');
-      return const [];
-    }
-
-    final requiredValue = schema['required'];
-    final required = <String>{};
-    if (requiredValue != null) {
-      if (requiredValue is List) {
-        for (final entry in requiredValue) {
-          if (entry is String) {
-            required.add(entry);
-          } else {
-            issues.add('required: entries must be parameter names');
-          }
-        }
-      } else {
-        issues.add('required: must be a list of parameter names');
-      }
-    }
-
-    for (final requiredName in required) {
-      if (!properties.containsKey(requiredName)) {
-        issues.add('$requiredName: required parameter has no property schema');
-      }
-    }
-
-    final parameters = <_AppleAppIntentParameter>[];
-    for (final entry in properties.entries) {
-      final name = entry.key;
-      if (name is! String) {
-        issues.add('properties: parameter names must be strings');
-        continue;
-      }
-      if (!_isSwiftIdentifier(name)) {
-        issues.add('$name: Swift parameter names must be valid identifiers');
-      }
-
-      final propertySchema = entry.value;
-      if (propertySchema is! Map) {
-        issues.add('$name: parameter schema must be a JSON object');
-        continue;
-      }
-
-      final type = _AppleAppIntentParameterType.fromJsonSchema(propertySchema);
-      if (type == null) {
-        issues.add(
-          '$name: unsupported App Intent parameter type '
-          '${_schemaTypeDescription(propertySchema)}',
-        );
-        continue;
-      }
-
-      final title = propertySchema['title'];
-      final enumCases = _parseEnumCases(name, propertySchema, issues);
-      parameters.add(
-        _AppleAppIntentParameter(
-          name: name,
-          title: title is String ? title : _humanizeParameterName(name),
-          type: type,
-          isRequired: required.contains(name),
-          enumDefinition: enumCases,
-        ),
-      );
-    }
-
-    return parameters;
+/// Generates the source of [AppleAppIntentSourceGenerator.sourceForAction]
+/// for one of several files that compile together.
+///
+/// [declaredTypes] holds the Swift types the other files declare, by name,
+/// and gains the ones declared here. An enum that is already declared the
+/// same way is left out; one that differs is an issue.
+String appIntentSource(
+  AppActionDefinition action, {
+  required String? typeName,
+  required String accessLevel,
+  required Map<String, String> declaredTypes,
+}) {
+  final issues = <String>[];
+  final resolvedTypeName =
+      typeName ?? AppleAppIntentSourceGenerator.typeNameForActionId(action.id);
+  if (!_isSwiftTypeName(resolvedTypeName)) {
+    issues.add('typeName: Swift type names must be valid identifiers');
   }
+  if (!_isSwiftIdentifier(accessLevel)) {
+    issues.add('accessLevel: Swift access levels must be valid identifiers');
+  }
+  if (action.exposure == AppActionExposure.toolOnly) {
+    issues.add('exposure: a toolOnly action cannot be an App Intent');
+  }
+
+  final parameters = _parseParameters(action.parameters, issues);
+  final typeSources = <String>[];
+  void declare(String name, String source, {bool emit = true}) {
+    final declared = declaredTypes[name];
+    if (declared == null) {
+      declaredTypes[name] = source;
+      if (emit) typeSources.add(source);
+    } else if (declared != source) {
+      issues.add(
+        '$name: another Swift type already has this name; set '
+        'x-seisei-app-intent-typeName',
+      );
+    }
+  }
+
+  declare(resolvedTypeName, 'intent ${action.id}', emit: false);
+  for (final parameter in parameters) {
+    final enumSource = parameter.enumSource(accessLevel);
+    if (enumSource == null) continue;
+    final enumDefinition = parameter.enumDefinition!;
+    declare(enumDefinition.typeName, enumSource);
+    if (enumDefinition.kind == _AppleAppIntentEnumKind.hostBackedAppEntity) {
+      // Declared in the same source.
+      declare('${enumDefinition.typeName}Query', enumSource, emit: false);
+    }
+  }
+  if (issues.isNotEmpty) {
+    throw AppleAppIntentSourceException(List.unmodifiable(issues));
+  }
+
+  final lines = <String>[
+    'import AppIntents',
+    'import SeiseiAppleIntents',
+    '',
+    for (final source in typeSources) ...[source, ''],
+    '$accessLevel struct $resolvedTypeName: AppIntent {',
+    '    $accessLevel static let title: LocalizedStringResource = '
+        '${_swiftStringLiteral(action.title)}',
+    '    $accessLevel static let description = '
+        'IntentDescription(${_swiftStringLiteral(action.description)})',
+    '',
+  ];
+
+  for (final parameter in parameters) {
+    lines
+      ..add('    @Parameter(title: ${_swiftStringLiteral(parameter.title)})')
+      ..add(
+        '    $accessLevel var ${parameter.swiftName}: '
+        '${parameter.swiftDeclarationType}',
+      )
+      ..add('');
+  }
+
+  lines
+    ..add('    @AppDependency')
+    ..add('    private var executor: SeiseiAppIntentExecutor')
+    ..add('')
+    ..add('    $accessLevel init() {')
+    ..add(
+      '        self._executor = AppDependency(default: '
+      'SeiseiAppIntentExecutor.unconfigured(actionID: '
+      '${_swiftStringLiteral(action.id)}))',
+    )
+    ..add('    }')
+    ..add('');
+
+  if (parameters.isNotEmpty) {
+    lines.add(
+      '    $accessLevel init('
+      '${[...parameters.map((parameter) => parameter.initializerParameter), 'executor: SeiseiAppIntentExecutor'].join(', ')}) {',
+    );
+    for (final parameter in parameters) {
+      lines.add(
+        '        self.${parameter.swiftName} = ${parameter.swiftName}',
+      );
+    }
+    lines
+      ..add('        self._executor = AppDependency(default: executor)')
+      ..add('    }')
+      ..add('');
+  } else {
+    lines
+      ..add('    $accessLevel init(executor: SeiseiAppIntentExecutor) {')
+      ..add('        self._executor = AppDependency(default: executor)')
+      ..add('    }')
+      ..add('');
+  }
+
+  lines
+    ..add(
+      '    $accessLevel func perform() async throws -> some IntentResult {',
+    )
+    ..add('        _ = try await executor.run(seiseiInvocation())')
+    ..add('        return .result()')
+    ..add('    }')
+    ..add('')
+    ..add(
+      '    $accessLevel func seiseiInvocation() -> '
+      'SeiseiAppIntentInvocation {',
+    )
+    ..add('        SeiseiAppIntentBridge.invocation(')
+    ..add('            actionID: ${_swiftStringLiteral(action.id)},')
+    ..add('            arguments: ${_argumentsExpression(parameters)}')
+    ..add('        )')
+    ..add('    }')
+    ..add('}');
+
+  return '${lines.join('\n')}\n';
+}
+
+List<_AppleAppIntentParameter> _parseParameters(
+  Map<String, Object?> schema,
+  List<String> issues,
+) {
+  if (schema.isEmpty) {
+    return const [];
+  }
+  if (schema['type'] != 'object') {
+    issues.add(
+      'parameters: App Intent source generation requires object JSON schema '
+      'parameters',
+    );
+    return const [];
+  }
+
+  final properties = schema['properties'];
+  if (properties is! Map) {
+    issues.add('properties: object parameter schemas must define properties');
+    return const [];
+  }
+
+  final requiredValue = schema['required'];
+  final required = <String>{};
+  if (requiredValue != null) {
+    if (requiredValue is List) {
+      for (final entry in requiredValue) {
+        if (entry is String) {
+          required.add(entry);
+        } else {
+          issues.add('required: entries must be parameter names');
+        }
+      }
+    } else {
+      issues.add('required: must be a list of parameter names');
+    }
+  }
+
+  for (final requiredName in required) {
+    if (!properties.containsKey(requiredName)) {
+      issues.add('$requiredName: required parameter has no property schema');
+    }
+  }
+
+  final parameters = <_AppleAppIntentParameter>[];
+  for (final entry in properties.entries) {
+    final name = entry.key;
+    if (name is! String) {
+      issues.add('properties: parameter names must be strings');
+      continue;
+    }
+    if (!_isSwiftIdentifier(name)) {
+      issues.add('$name: Swift parameter names must be valid identifiers');
+    } else if (_takenParameterNames.contains(name)) {
+      issues.add('$name: the generated intent already has a member $name');
+    }
+
+    final propertySchema = entry.value;
+    if (propertySchema is! Map) {
+      issues.add('$name: parameter schema must be a JSON object');
+      continue;
+    }
+
+    final type = _AppleAppIntentParameterType.fromJsonSchema(propertySchema);
+    if (type == null) {
+      issues.add(
+        '$name: unsupported App Intent parameter type '
+        '${_schemaTypeDescription(propertySchema)}',
+      );
+      continue;
+    }
+
+    final title = propertySchema['title'];
+    final enumCases = _parseEnumCases(name, propertySchema, issues);
+    parameters.add(
+      _AppleAppIntentParameter(
+        name: name,
+        title: title is String ? title : _humanizeParameterName(name),
+        type: type,
+        isRequired: required.contains(name),
+        enumDefinition: enumCases,
+      ),
+    );
+  }
+
+  return parameters;
 }
 
 enum _AppleAppIntentParameterType {
@@ -350,7 +406,10 @@ final class _AppleAppIntentParameter {
     return '${type.swiftType}?';
   }
 
-  String get initializerParameter => '$name: $swiftDeclarationType';
+  /// The name as Swift source, quoted when it is a keyword.
+  String get swiftName => _swiftReservedWords.contains(name) ? '`$name`' : name;
+
+  String get initializerParameter => '$swiftName: $swiftDeclarationType';
 
   String get argumentExpression {
     final enumDefinition = this.enumDefinition;
@@ -360,14 +419,14 @@ final class _AppleAppIntentParameter {
           ? 'id'
           : 'rawValue';
       if (isRequired) {
-        return '.string($name.$valueAccessor)';
+        return '.string($swiftName.$valueAccessor)';
       }
-      return '$name.map { .string(${r'$0'}.$valueAccessor) } ?? .null';
+      return '$swiftName.map { .string(${r'$0'}.$valueAccessor) } ?? .null';
     }
     if (isRequired) {
-      return type.invocationValueExpression(name);
+      return type.invocationValueExpression(swiftName);
     }
-    return '$name.map { ${type.invocationValueExpression(r'$0')} } ?? .null';
+    return '$swiftName.map { ${type.invocationValueExpression(r'$0')} } ?? .null';
   }
 
   String? enumSource(String accessLevel) {
@@ -585,7 +644,7 @@ _AppleAppIntentEnumDefinition? _parseEnumCases(
     final String value => value,
     _ => _swiftTypeNameFromParameterName(parameterName),
   };
-  if (!_isSwiftIdentifier(typeName)) {
+  if (!_isSwiftTypeName(typeName)) {
     issues.add(
       '$parameterName: enum type name must be a valid Swift identifier',
     );
@@ -811,6 +870,38 @@ const _swiftReservedWords = {
   'switch',
   'where',
   'while',
+  'as',
+  'is',
+  'nil',
+  'true',
+  'false',
+  'self',
+  'Self',
+  'super',
+  'throws',
+  'try',
+  'Any',
+};
+
+/// Parameter names that clash with a member of the generated intent, or that
+/// Swift cannot use for one even when quoted.
+const _takenParameterNames = {
+  'executor',
+  'perform',
+  'seiseiInvocation',
+  'init',
+  'self',
+  'Self',
+};
+
+/// Type names the generated source uses for something else.
+const _takenTypeNames = {
+  'String',
+  'Int',
+  'Double',
+  'Bool',
+  'Type',
+  'Protocol',
 };
 
 String _humanizeParameterName(String name) {
@@ -866,8 +957,20 @@ bool _isAsciiUpper(String value) {
 }
 
 bool _isSwiftIdentifier(String value) {
-  return RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$').hasMatch(value);
+  return value != '_' && RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$').hasMatch(value);
 }
+
+bool _isSwiftTypeName(String value) =>
+    _isSwiftIdentifier(value) &&
+    !_swiftReservedWords.contains(value) &&
+    !_takenTypeNames.contains(value);
+
+const _applicationName = r'\(.applicationName)';
+
+/// A phrase as Swift source, with the app name token left as interpolation.
+String _swiftPhraseLiteral(String phrase) => _swiftStringLiteral(
+  phrase,
+).replaceAll(r'\\(.applicationName)', _applicationName);
 
 String _swiftStringLiteral(String value) {
   final buffer = StringBuffer('"');

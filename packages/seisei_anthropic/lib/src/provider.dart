@@ -3,12 +3,11 @@ import 'dart:collection';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
-import 'package:http_parser/http_parser.dart' as http_parser;
+import 'package:seisei/provider.dart';
 import 'package:seisei/seisei.dart';
 import 'package:seisei_anthropic/src/json_schema.dart';
 import 'package:seisei_anthropic/src/message.dart';
-import 'package:seisei_anthropic/src/partial_json.dart';
-import 'package:seisei_anthropic/src/retry.dart';
+import 'package:seisei_http/seisei_http.dart';
 
 /// Seisei provider for the Anthropic Messages API (`POST /v1/messages`).
 ///
@@ -32,23 +31,27 @@ final class AnthropicProvider implements SeiseiProvider {
   /// removed.
   AnthropicProvider({
     required this.model,
-    required this._apiKey,
+    required String apiKey,
     Uri? baseUrl,
     this.apiVersion = defaultApiVersion,
     this.maxOutputTokens = 16000,
     this.headers = const {},
-    this.retry,
+    RetryPolicy? retry,
     this.id = 'anthropic',
     Set<ModelCapability>? capabilities,
     http.Client? httpClient,
-  }) : baseUrl = baseUrl ?? defaultBaseUrl,
+  }) : _apiKey = apiKey.trim(),
+       baseUrl = baseUrl ?? defaultBaseUrl,
        capabilities = Set.unmodifiable(
          (capabilities ?? defaultCapabilities).difference({
            ModelCapability.onDeviceInference,
          }),
        ),
-       _client = httpClient ?? http.Client(),
-       _ownsClient = httpClient == null;
+       _http = ModelHttpClient(
+         service: 'the Anthropic API',
+         retry: retry,
+         httpClient: httpClient,
+       );
 
   /// The Anthropic API base URL.
   static final Uri defaultBaseUrl = Uri.parse('https://api.anthropic.com/v1');
@@ -66,6 +69,7 @@ final class AnthropicProvider implements SeiseiProvider {
     ModelCapability.toolCalling,
     ModelCapability.multiTurn,
     ModelCapability.stopSequences,
+    ModelCapability.imageInput,
   });
 
   /// [GenerationRequest.metadata] key for extra request body fields Seisei
@@ -100,20 +104,24 @@ final class AnthropicProvider implements SeiseiProvider {
 
   /// Retries for rate limits and transient server errors, or `null` to fail
   /// on the first error.
-  final AnthropicRetryPolicy? retry;
+  RetryPolicy? get retry => _http.retry;
 
   /// Capabilities of the configured model.
   final Set<ModelCapability> capabilities;
 
   final String _apiKey;
-  final http.Client _client;
-  final bool _ownsClient;
+  final ModelHttpClient _http;
 
   /// Content of recent replies that called tools, keyed by the first tool
   /// call id, so a tool loop can send them back with their `thinking`
   /// blocks, which [GenerationMessage] does not carry.
-  final _replayed = <String, List<Map<String, Object?>>>{};
-  static const _replayLimit = 32;
+  ///
+  /// Thinking is signed together with everything sent before it, and the API
+  /// rejects it after any other prefix, so each entry keeps the fingerprint
+  /// of what was sent.
+  final _replayed =
+      <String, ({int prefix, List<Map<String, Object?>> content})>{};
+  static const _replayLimit = 256;
 
   /// The Messages API URL requests are sent to.
   Uri get messagesUrl {
@@ -124,9 +132,7 @@ final class AnthropicProvider implements SeiseiProvider {
   }
 
   /// Closes the HTTP client if this provider created it.
-  void close() {
-    if (_ownsClient) _client.close();
-  }
+  void close() => _http.close();
 
   /// Reports configuration readiness without contacting the API.
   @override
@@ -136,63 +142,74 @@ final class AnthropicProvider implements SeiseiProvider {
         'No model is configured for the Anthropic provider.',
       );
     }
-    if (_apiKey.trim().isEmpty) {
-      return const ProviderAvailability.unavailable(
-        'No API key is configured for the Anthropic provider.',
-      );
+    if (_apiKey.isEmpty) {
+      return const ProviderAvailability.unavailable(_noApiKey);
     }
     return ProviderAvailability.available(capabilities: capabilities);
+  }
+
+  static const _noApiKey =
+      'No API key is configured for the Anthropic provider.';
+
+  /// A missing key needs the user, so it is not reported as an outage.
+  void _checkApiKey() {
+    if (_apiKey.isEmpty) {
+      throw const SeiseiException(SeiseiErrorCode.unauthorized, _noApiKey);
+    }
   }
 
   @override
   Future<GenerationResponse<T>> generate<T>(
     GenerationRequest<T> request,
   ) async {
-    await _check(request);
+    _checkApiKey();
+    await checkCanServe(request);
+    final prompt = _prompt(request);
     final abort = GenerationAbort(
       timeout: request.timeout,
       cancellation: request.cancellation,
     );
-    final String body;
+    final JsonMap reply;
     try {
-      final response = await _send(request, stream: false, abort: abort);
-      body = await abort.guard(response.stream.bytesToString());
-    } on SeiseiException {
-      rethrow;
-    } on Object catch (error) {
-      throw abort.isAborted ? abort.exception : _unreachable(error);
+      reply = await _http.post(
+        messagesUrl,
+        body: _body(request, prompt, stream: false),
+        headers: _headers,
+        abort: abort,
+        onFailure: _httpError,
+      );
     } finally {
       abort.close();
     }
-
-    final decoded = _decodeJson(body);
-    if (decoded is! Map) {
-      throw const SeiseiException(
+    if (reply['error'] case final JsonMap error) throw _replyError(error);
+    final content = reply['content'];
+    if (content is! List<Object?>) {
+      throw SeiseiException(
         SeiseiErrorCode.decodeFailed,
-        'The Anthropic response is not a JSON object.',
+        'The Anthropic reply has no content.',
+        source: reply,
       );
     }
-    final content = [
-      if (decoded['content'] case final List<Object?> blocks)
-        for (final block in blocks.whereType<Map<Object?, Object?>>())
-          _stringKeyed(block),
-    ];
-    final message = _message(
-      content: content,
-      stopReason: decoded['stop_reason'] as String?,
-      model: decoded['model'] as String?,
-      usage: switch (decoded['usage']) {
-        final Map<Object?, Object?> usage => _stringKeyed(usage),
-        _ => const {},
-      },
-      raw: decoded,
+    return _response(
+      request,
+      prompt,
+      _message(
+        content: [...content.whereType<JsonMap>()],
+        stopReason: reply['stop_reason'] as String?,
+        model: reply['model'] as String?,
+        usage: switch (reply['usage']) {
+          final JsonMap usage => usage,
+          _ => const {},
+        },
+        raw: reply,
+      ),
     );
-    return _response(request, message);
   }
 
   @override
   Stream<GenerationChunk<T>> stream<T>(GenerationRequest<T> request) async* {
-    await _check(request, additional: {ModelCapability.streaming});
+    _checkApiKey();
+    await checkCanServe(request, streaming: true);
     final abort = GenerationAbort(
       timeout: request.timeout,
       cancellation: request.cancellation,
@@ -208,192 +225,100 @@ final class AnthropicProvider implements SeiseiProvider {
     GenerationRequest<T> request,
     GenerationAbort abort,
   ) async* {
-    final response = await _send(request, stream: true, abort: abort);
+    final prompt = _prompt(request);
+    final reply = ReplyStream(request, providerId: id);
     final blocks = SplayTreeMap<int, _BlockBuilder>();
-    final parser = request.schema == null ? null : PartialJsonParser();
-    Object? previousSnapshot;
     String? stopReason;
     String? responseModel;
     final usage = <String, Object?>{};
 
-    await for (final data in _serverSentData(
-      response.stream,
-      onError: (error) => abort.isAborted
-          ? abort.exception
-          : SeiseiException(
-              SeiseiErrorCode.providerUnavailable,
-              'The connection to $messagesUrl was lost while streaming.',
-              source: error,
-            ),
+    await for (final event in _http.postForEvents(
+      messagesUrl,
+      body: _body(request, prompt, stream: true),
+      headers: _headers,
+      abort: abort,
+      onFailure: _httpError,
     )) {
-      final event = _decodeJson(data);
-      if (event is! Map) continue;
       switch (event['type']) {
         case 'error':
-          throw _apiError(event['error'], fallbackStatus: null);
+          throw _replyError(switch (event['error']) {
+            final JsonMap error => error,
+            _ => const {},
+          });
         case 'message_start':
-          final message = event['message'];
-          if (message is Map) {
+          if (event['message'] case final JsonMap message) {
             responseModel = message['model'] as String?;
-            if (message['usage'] case final Map<Object?, Object?> start) {
-              usage.addAll(_stringKeyed(start));
-            }
+            if (message['usage'] case final JsonMap start) usage.addAll(start);
           }
         case 'content_block_start':
           final index = event['index'] as int? ?? blocks.length;
-          if (event['content_block'] case final Map<Object?, Object?> block) {
-            blocks[index] = _BlockBuilder(_stringKeyed(block));
+          if (event['content_block'] case final JsonMap block) {
+            blocks[index] = _BlockBuilder(block);
           }
         case 'content_block_delta':
           final builder = blocks[event['index'] as int? ?? -1];
-          final delta = event['delta'];
-          if (builder == null || delta is! Map) continue;
-          final text = builder.add(delta);
-          if (text == null || text.isEmpty) continue;
-          var ops = const <ValueOp>[];
-          T? partialValue;
-          if (parser?.add(text) case final snapshot?) {
-            ops = diffJson(
-              previousSnapshot ?? _emptySnapshotFor(snapshot),
-              snapshot,
-            );
-            previousSnapshot = snapshot;
-            partialValue = _tryDecode(request, snapshot);
+          if (event['delta'] case final JsonMap delta) {
+            final text = builder?.add(delta);
+            if (text == null || text.isEmpty) continue;
+            yield reply.add(text, rawValue: event);
           }
-          yield GenerationChunk<T>(
-            providerId: id,
-            delta: text,
-            partialValue: partialValue,
-            outputOps: ops,
-            rawValue: event,
-          );
         case 'message_delta':
-          if (event['delta'] case final Map<Object?, Object?> delta) {
+          if (event['delta'] case final JsonMap delta) {
             stopReason = delta['stop_reason'] as String? ?? stopReason;
           }
-          if (event['usage'] case final Map<Object?, Object?> deltaUsage) {
-            usage.addAll(_stringKeyed(deltaUsage));
-          }
-        case 'message_stop':
-          break;
+          if (event['usage'] case final JsonMap more) usage.addAll(more);
       }
     }
-
-    final message = _message(
-      content: [for (final builder in blocks.values) builder.build()],
-      stopReason: stopReason,
-      model: responseModel,
-      usage: usage,
-    );
-    final result = _response(request, message);
-    yield GenerationChunk<T>(
-      providerId: id,
-      value: result.hasValue ? result.value : null,
-      toolCalls: result.toolCalls,
-      finishReason: result.finishReason,
-      usage: result.usage,
-      rawValue: message,
-      isDone: true,
-    );
-  }
-
-  Future<void> _check<T>(
-    GenerationRequest<T> request, {
-    Set<ModelCapability> additional = const {},
-  }) async {
-    final available = await availability();
-    if (!available.isAvailable) {
-      throw SeiseiException(
-        SeiseiErrorCode.providerUnavailable,
-        available.reason ?? 'The Anthropic provider is unavailable.',
+    if (stopReason == null) {
+      throw const SeiseiException(
+        SeiseiErrorCode.network,
+        'The Anthropic API ended the stream before the reply was complete.',
       );
     }
-    final unsupported = {
-      ...request.requiredCapabilities,
-      ...additional,
-    }.difference(available.capabilities);
-    if (unsupported.isNotEmpty) {
-      throw UnsupportedCapabilityException(
-        providerId: id,
-        unsupportedCapabilities: unsupported,
-      );
-    }
-    if (request.privacyPolicy != PrivacyPolicy.cloudAllowed) {
-      throw PrivacyPolicyRejectedException(request.privacyPolicy, id);
-    }
+
+    final built = [
+      for (final builder in blocks.values)
+        if (!_isDiscarded(stopReason) || !builder.isToolUse) builder,
+    ];
+    yield GenerationChunk<T>.done(
+      _response(
+        request,
+        prompt,
+        _message(
+          content: [
+            for (final builder in built)
+              builder.build(_finishReason(stopReason)),
+          ],
+          argumentErrors: {
+            for (final builder in built) builder.id: ?builder.argumentsError,
+          },
+          stopReason: stopReason,
+          model: responseModel,
+          usage: usage,
+        ),
+      ),
+    );
   }
 
-  /// Sends [request] and returns a successful response, retrying under
-  /// [retry]. Fails with a [SeiseiException].
-  Future<http.StreamedResponse> _send<T>(
-    GenerationRequest<T> request, {
-    required bool stream,
-    required GenerationAbort abort,
-  }) async {
-    final body = jsonEncode(_body(request, stream: stream));
-    for (var attempt = 1; ; attempt++) {
-      SeiseiException failure;
-      var retryable = false;
-      Duration? retryAfter;
-      try {
-        abort.throwIfAborted();
-        final httpRequest =
-            http.AbortableRequest(
-                'POST',
-                messagesUrl,
-                abortTrigger: abort.trigger,
-              )
-              ..headers.addAll({
-                'content-type': 'application/json',
-                'accept': 'application/json, text/event-stream',
-                'anthropic-version': apiVersion,
-                'x-api-key': _apiKey,
-                ...headers,
-              })
-              ..body = body;
-        final response = await abort.guard(_client.send(httpRequest));
-        final status = response.statusCode;
-        if (status >= 200 && status < 300) return response;
-        final errorBody = await abort.guard(response.stream.bytesToString());
-        failure = _httpError(status, errorBody, response.headers);
-        retryable = _retryableStatuses.contains(status);
-        if (failure is RateLimitedException) retryAfter = failure.retryAfter;
-      } on SeiseiException {
-        if (abort.isAborted) throw abort.exception;
-        rethrow;
-      } on Object catch (error) {
-        if (abort.isAborted) throw abort.exception;
-        failure = _unreachable(error);
-        retryable = true;
-      }
-      final delay = retryable
-          ? retry?.delayAfter(attempt, retryAfter: retryAfter)
-          : null;
-      if (delay == null) throw failure;
-      await abort.guard(Future<void>.delayed(delay));
-    }
-  }
-
-  static const _retryableStatuses = {408, 429, 500, 502, 503, 504, 529};
+  Map<String, String> _headers() => {
+    'anthropic-version': apiVersion,
+    'x-api-key': _apiKey,
+    ...headers,
+  };
 
   Map<String, Object?> _body<T>(
-    GenerationRequest<T> request, {
+    GenerationRequest<T> request,
+    _Prompt prompt, {
     required bool stream,
   }) {
     final extra = switch (request.metadata[requestOptionsMetadataKey]) {
-      final Map<Object?, Object?> map => _stringKeyed(map),
+      final JsonMap map => map,
       _ => const <String, Object?>{},
     };
     final schema = request.schema;
     final options = request.options;
-    final system = [
-      ?request.instructions,
-      for (final message in request.messages)
-        if (message.role == GenerationRole.system) ?message.text,
-    ];
     final outputConfig = {
-      if (extra['output_config'] case final Map<Object?, Object?> config)
-        ..._stringKeyed(config),
+      if (extra['output_config'] case final JsonMap config) ...config,
       if (schema != null)
         'format': {
           'type': 'json_schema',
@@ -404,8 +329,8 @@ final class AnthropicProvider implements SeiseiProvider {
       ...extra,
       'model': model,
       'max_tokens': options.maxOutputTokens ?? maxOutputTokens,
-      if (system.isNotEmpty) 'system': system.join('\n\n'),
-      'messages': _messages(request.messages),
+      'system': ?prompt.system,
+      'messages': prompt.messages,
       if (options.stopSequences.isNotEmpty)
         'stop_sequences': options.stopSequences,
       if (outputConfig.isNotEmpty) 'output_config': outputConfig,
@@ -427,14 +352,43 @@ final class AnthropicProvider implements SeiseiProvider {
     };
   }
 
+  /// The system prompt and messages of [request].
+  ///
+  /// When any replayed reply was made after another prompt than the one it
+  /// would follow now, for example because older turns were trimmed or the
+  /// tools changed, no thinking is sent at all: the API takes a conversation
+  /// with none, but not with a gap.
+  _Prompt _prompt<T>(GenerationRequest<T> request) =>
+      _promptWith(request, thinking: true) ??
+      _promptWith(request, thinking: false)!;
+
   /// Maps Seisei messages to Anthropic turns. System messages go to the
   /// top-level `system` field; consecutive turns with the same role are
   /// merged, so parallel tool results share one user turn as the API
   /// expects.
-  List<Map<String, Object?>> _messages(List<GenerationMessage> messages) {
+  ///
+  /// Returns `null` when [thinking] is set and a replayed reply does not
+  /// follow exactly what was sent before it.
+  _Prompt? _promptWith<T>(
+    GenerationRequest<T> request, {
+    required bool thinking,
+  }) {
+    final system = [
+      ?request.instructions,
+      for (final message in request.messages)
+        if (message.role == GenerationRole.system) ?message.text,
+    ];
+    final extra = request.metadata[requestOptionsMetadataKey];
+    var prefix = jsonEncode([
+      if (extra is Map) ...[extra['system'], extra['tools']],
+      system,
+      for (final tool in request.tools)
+        [tool.name, tool.description, tool.parameters],
+    ]).hashCode;
     final turns = <({String role, List<Map<String, Object?>> content})>[];
     void add(String role, List<Map<String, Object?>> content) {
       if (content.isEmpty) return;
+      prefix = Object.hash(prefix, role, jsonEncode(content));
       if (turns.isNotEmpty && turns.last.role == role) {
         turns.last.content.addAll(content);
       } else {
@@ -442,31 +396,38 @@ final class AnthropicProvider implements SeiseiProvider {
       }
     }
 
-    for (final message in messages) {
+    for (final message in request.messages) {
       switch (message.role) {
         case GenerationRole.system:
           break;
         case GenerationRole.user:
-          add('user', [_text(message.text ?? '')]);
+          add('user', [
+            for (final image in message.images) _image(image),
+            if (message.images.isEmpty || (message.text ?? '').isNotEmpty)
+              _text(message.text ?? ''),
+          ]);
         case GenerationRole.assistant:
-          final replay = message.toolCalls.isEmpty
-              ? null
-              : _replayed[message.toolCalls.first.id];
-          add(
-            'assistant',
-            replay ??
-                [
-                  if (message.text case final text? when text.isNotEmpty)
-                    _text(text),
-                  for (final call in message.toolCalls)
-                    {
-                      'type': 'tool_use',
-                      'id': call.id,
-                      'name': call.name,
-                      'input': call.arguments,
-                    },
-                ],
-          );
+          final replayed = _replayed[message.toolCalls.firstOrNull?.id];
+          if (thinking && replayed != null && replayed.prefix != prefix) {
+            return null;
+          }
+          final replay = replayed?.content;
+          add('assistant', [
+            if (replay != null)
+              for (final block in replay)
+                if (thinking || !_isThinking(block)) block,
+            if (replay == null) ...[
+              if (message.text case final text? when text.isNotEmpty)
+                _text(text),
+              for (final call in message.toolCalls)
+                {
+                  'type': 'tool_use',
+                  'id': call.id,
+                  'name': call.name,
+                  'input': call.arguments,
+                },
+            ],
+          ]);
         case GenerationRole.tool:
           final result = message.toolResult!;
           add('user', [
@@ -479,14 +440,33 @@ final class AnthropicProvider implements SeiseiProvider {
           ]);
       }
     }
-    return [
-      for (final turn in turns) {'role': turn.role, 'content': turn.content},
-    ];
+    return (
+      system: system.isEmpty ? null : system.join('\n\n'),
+      messages: [
+        for (final turn in turns) {'role': turn.role, 'content': turn.content},
+      ],
+      fingerprint: prefix,
+    );
   }
+
+  static bool _isThinking(Map<String, Object?> block) =>
+      block['type'] == 'thinking' || block['type'] == 'redacted_thinking';
 
   static Map<String, Object?> _text(String text) => {
     'type': 'text',
     'text': text,
+  };
+
+  static Map<String, Object?> _image(GenerationImage image) => {
+    'type': 'image',
+    'source': switch (image.url) {
+      final url? => {'type': 'url', 'url': url.toString()},
+      null => {
+        'type': 'base64',
+        'media_type': image.mimeType,
+        'data': image.base64Data,
+      },
+    },
   };
 
   AnthropicMessage _message({
@@ -494,6 +474,7 @@ final class AnthropicProvider implements SeiseiProvider {
     required String? stopReason,
     required String? model,
     required Map<String, Object?> usage,
+    Map<String, String> argumentErrors = const {},
     Object? raw,
   }) {
     final texts = [
@@ -507,17 +488,12 @@ final class AnthropicProvider implements SeiseiProvider {
             id: block['id'] as String? ?? '',
             name: block['name'] as String? ?? '',
             arguments: switch (block['input']) {
-              final Map<Object?, Object?> input => _stringKeyed(input),
+              final JsonMap input => input,
               _ => const {},
             },
+            argumentsError: argumentErrors[block['id']],
           ),
     ];
-    if (toolCalls.isNotEmpty) {
-      _replayed[toolCalls.first.id] = content;
-      if (_replayed.length > _replayLimit) {
-        _replayed.remove(_replayed.keys.first);
-      }
-    }
     return AnthropicMessage(
       text: texts.isEmpty ? null : texts.join(),
       toolCalls: toolCalls,
@@ -531,6 +507,7 @@ final class AnthropicProvider implements SeiseiProvider {
 
   GenerationResponse<T> _response<T>(
     GenerationRequest<T> request,
+    _Prompt prompt,
     AnthropicMessage message,
   ) {
     if (message.stopReason == 'refusal') {
@@ -540,161 +517,131 @@ final class AnthropicProvider implements SeiseiProvider {
         source: message,
       );
     }
+    if (message.stopReason == 'schema_enforcement_failed') {
+      throw SeiseiException(
+        SeiseiErrorCode.decodeFailed,
+        'The model never wrote output that matches the schema.',
+        source: message,
+      );
+    }
     final metadata = {
       stopReasonMetadataKey: ?message.stopReason,
       if (message.usage.isNotEmpty) usageMetadataKey: message.usage,
     };
-    final usage = message.usage.isEmpty
-        ? null
-        : GenerationUsage(
-            inputTokens: (message.usage['input_tokens'] as num?)?.toInt(),
-            outputTokens: (message.usage['output_tokens'] as num?)?.toInt(),
-          );
-    final finishReason = switch (message.stopReason) {
-      null => null,
-      'end_turn' || 'stop_sequence' => FinishReason.stop,
-      'max_tokens' || 'model_context_window_exceeded' => FinishReason.length,
-      'tool_use' => FinishReason.toolCalls,
-      _ => FinishReason.other,
-    };
-    if (message.text == null && message.toolCalls.isNotEmpty) {
-      return GenerationResponse<T>.toolCalls(
-        toolCalls: message.toolCalls,
-        providerId: id,
-        finishReason: finishReason ?? FinishReason.toolCalls,
-        usage: usage,
-        rawValue: message,
-        metadata: metadata,
-      );
-    }
-    return GenerationResponse<T>(
-      value: _decodeValue(request, message, finishReason),
+    final response = request.buildResponse(
+      text: message.text,
       toolCalls: message.toolCalls,
       providerId: id,
-      finishReason: finishReason,
-      usage: usage,
+      finishReason: _finishReason(message.stopReason),
+      usage: message.usage.isEmpty ? null : _usage(message.usage),
       rawValue: message,
       metadata: metadata,
     );
-  }
-
-  T _decodeValue<T>(
-    GenerationRequest<T> request,
-    AnthropicMessage message,
-    FinishReason? finishReason,
-  ) {
-    try {
-      final schema = request.schema;
-      if (schema == null) return request.decode(message.text);
-      final Object? parsed;
-      try {
-        parsed = jsonDecode(message.text ?? '');
-      } on FormatException catch (error) {
-        throw SeiseiException(
-          SeiseiErrorCode.decodeFailed,
-          'The ${schema.name ?? 'structured'} response is not valid JSON: '
-          '${error.message}',
-          source: message.text,
-        );
-      }
-      schema.checkOutput(parsed);
-      return request.decode(parsed);
-    } on SeiseiException catch (error) {
-      if (finishReason == FinishReason.length &&
-          error.code == SeiseiErrorCode.decodeFailed) {
-        throw SeiseiException(
-          SeiseiErrorCode.truncated,
-          'The reply hit the output token limit before it was complete: '
-          '${error.message}',
-          source: error,
-        );
-      }
-      rethrow;
-    } on Object catch (error) {
-      throw SeiseiException(
-        SeiseiErrorCode.decodeFailed,
-        'The response decoder failed: $error',
-        source: error,
+    if (message.toolCalls.isNotEmpty) {
+      _replayed[message.toolCalls.first.id] = (
+        prefix: prompt.fingerprint,
+        content: message.content,
       );
+      if (_replayed.length > _replayLimit) {
+        _replayed.remove(_replayed.keys.first);
+      }
     }
+    return response;
   }
 
-  T? _tryDecode<T>(GenerationRequest<T> request, Object? snapshot) {
-    try {
-      return request.decode(snapshot);
-    } on Object {
-      return null;
-    }
-  }
-
-  SeiseiException _httpError(
-    int status,
-    String body,
-    Map<String, String> headers,
-  ) {
-    Object? error;
-    try {
-      final decoded = jsonDecode(body);
-      if (decoded is Map) error = decoded['error'];
-    } on FormatException {
-      error = null;
-    }
-    return _apiError(
-      error,
-      fallbackStatus: status,
-      retryAfter: _retryAfter(headers['retry-after']),
+  static GenerationUsage _usage(JsonMap usage) {
+    int? count(String key) => (usage[key] as num?)?.toInt();
+    final uncached = count('input_tokens');
+    return GenerationUsage(
+      // `input_tokens` leaves out what the prompt cache wrote and read.
+      inputTokens: uncached == null
+          ? null
+          : uncached +
+                (count('cache_creation_input_tokens') ?? 0) +
+                (count('cache_read_input_tokens') ?? 0),
+      outputTokens: count('output_tokens'),
     );
   }
 
-  /// Maps an API `error` object, from an HTTP error body or a stream
-  /// `error` event, to a [SeiseiException].
-  SeiseiException _apiError(
-    Object? error, {
-    required int? fallbackStatus,
-    Duration? retryAfter,
-  }) {
-    final type = error is Map ? error['type'] as String? : null;
-    final detail = error is Map ? error['message'] as String? : null;
-    final message =
-        'The Anthropic API returned '
-        '${fallbackStatus == null ? 'an error' : 'HTTP $fallbackStatus'}'
-        '${type == null ? '' : ' ($type)'}'
-        '${detail == null ? '.' : ': $detail'}';
-    if (fallbackStatus == 429 || type == 'rate_limit_error') {
-      return RateLimitedException(
-        message,
-        retryAfter: retryAfter,
-        source: error,
-      );
-    }
-    final code = switch ((fallbackStatus, type)) {
-      (401 || 403, _) || (_, 'authentication_error' || 'permission_error') =>
-        SeiseiErrorCode.unauthorized,
-      (408 || 504, _) || (_, 'timeout_error') => SeiseiErrorCode.timeout,
-      _ => SeiseiErrorCode.providerUnavailable,
-    };
-    return SeiseiException(code, message, source: error);
+  /// Whether [stopReason] means the reply fails whatever it holds, so a
+  /// tool call it was cut off in must not be parsed.
+  static bool _isDiscarded(String? stopReason) =>
+      stopReason == 'refusal' || stopReason == 'schema_enforcement_failed';
+
+  static FinishReason? _finishReason(String? stopReason) =>
+      switch (stopReason) {
+        null => null,
+        'end_turn' || 'stop_sequence' => FinishReason.stop,
+        'max_tokens' || 'model_context_window_exceeded' => FinishReason.length,
+        'tool_use' => FinishReason.toolCalls,
+        _ => FinishReason.other,
+      };
+
+  /// Reads the reason from an error body.
+  SeiseiException _httpError(HttpFailure failure) {
+    final HttpFailure(:status, :error) = failure;
+    final type = error['type']?.toString();
+    final detail = error['message']?.toString();
+    final isQuota = _isSpendLimit(error);
+    return failure.toException(
+      'The Anthropic API returned HTTP $status'
+      '${type == null ? '' : ' ($type)'}'
+      '${detail == null ? '.' : ': $detail'}',
+      code: isQuota ? SeiseiErrorCode.rateLimited : _errorCode(type, detail),
+      isQuota: isQuota,
+      source: error.isEmpty ? null : error,
+    );
   }
 
-  /// Parses a `retry-after` header: seconds, or an HTTP date.
-  Duration? _retryAfter(String? value) {
-    if (value == null) return null;
-    final seconds = int.tryParse(value.trim());
-    if (seconds != null) return Duration(seconds: seconds);
-    try {
-      final wait = http_parser.parseHttpDate(value).difference(DateTime.now());
-      return wait.isNegative ? Duration.zero : wait;
-    } on FormatException {
-      return null;
-    }
-  }
-
-  SeiseiException _unreachable(Object error) {
-    return SeiseiException(
-      SeiseiErrorCode.providerUnavailable,
-      'Could not reach the Anthropic API at $messagesUrl.',
+  /// Maps an [error] that came inside a stream or a 200 reply, without an
+  /// HTTP status of its own.
+  static SeiseiException _replyError(JsonMap error) {
+    final type = error['type']?.toString();
+    final detail = error['message']?.toString() ?? 'an unknown error';
+    final isQuota = _isSpendLimit(error);
+    return const HttpFailure(500).toException(
+      'The Anthropic API stopped the reply'
+      '${type == null ? '' : ' ($type)'}: $detail',
+      code: isQuota ? SeiseiErrorCode.rateLimited : _errorCode(type, detail),
+      isQuota: isQuota,
       source: error,
     );
+  }
+
+  /// Whether [error] says a spend limit is reached. Limits set by Anthropic
+  /// or a contract have an error code; a limit set by the user has only its
+  /// documented message.
+  static bool _isSpendLimit(JsonMap error) {
+    if (error['details'] case {
+      'error_code':
+          'enforced_spend_limit_reached' ||
+          'contract_spend_limit_reached' ||
+          'linked_organization_spend_limit_reached',
+    }) {
+      return true;
+    }
+    return RegExp(
+      '^You have reached your specified (workspace )?API usage limits',
+    ).hasMatch('${error['message']}');
+  }
+
+  /// The code for an API error `type`, or `null` when it adds nothing to
+  /// the HTTP status.
+  static SeiseiErrorCode? _errorCode(String? type, String? message) {
+    return switch (type) {
+      'invalid_request_error'
+          when message != null && message.contains('prompt is too long') =>
+        SeiseiErrorCode.contextLengthExceeded,
+      'invalid_request_error' ||
+      'not_found_error' ||
+      'request_too_large' => SeiseiErrorCode.invalidRequest,
+      'authentication_error' ||
+      'permission_error' ||
+      'billing_error' => SeiseiErrorCode.unauthorized,
+      'rate_limit_error' => SeiseiErrorCode.rateLimited,
+      'timeout_error' => SeiseiErrorCode.timeout,
+      _ => null,
+    };
   }
 }
 
@@ -708,8 +655,10 @@ final class _BlockBuilder {
   final _thinking = StringBuffer();
   final _signature = StringBuffer();
 
+  bool get isToolUse => _block['type'] == 'tool_use';
+
   /// Applies [delta] and returns the reply text it adds, if any.
-  String? add(Map<Object?, Object?> delta) {
+  String? add(JsonMap delta) {
     switch (delta['type']) {
       case 'text_delta':
         final text = delta['text'] as String? ?? '';
@@ -725,7 +674,13 @@ final class _BlockBuilder {
     return null;
   }
 
-  Map<String, Object?> build() {
+  /// The block's id, which only tool calls have.
+  String get id => _block['id'] as String? ?? '';
+
+  /// What was wrong with a tool call's arguments, once built.
+  String? argumentsError;
+
+  Map<String, Object?> build(FinishReason? finishReason) {
     switch (_block['type']) {
       case 'text':
         _block['text'] = '${_block['text'] ?? ''}$_text';
@@ -733,83 +688,25 @@ final class _BlockBuilder {
         _block['thinking'] = '${_block['thinking'] ?? ''}$_thinking';
         if (_signature.isNotEmpty) _block['signature'] = '$_signature';
       case 'tool_use':
-        final source = _json.toString().trim();
-        if (source.isEmpty) break;
-        final Object? input;
-        try {
-          input = jsonDecode(source);
-        } on FormatException catch (error) {
-          throw SeiseiException(
-            SeiseiErrorCode.decodeFailed,
-            'Input for tool "${_block['name']}" is not valid JSON: '
-            '${error.message}',
-            source: source,
-          );
-        }
-        if (input is! Map) {
-          throw SeiseiException(
-            SeiseiErrorCode.decodeFailed,
-            'Input for tool "${_block['name']}" is not a JSON object.',
-            source: source,
-          );
-        }
-        _block['input'] = input;
+        final source = _json.toString();
+        if (source.trim().isEmpty) break;
+        final call = parseToolCall(
+          id: id,
+          name: '${_block['name']}',
+          arguments: source,
+          finishReason: finishReason,
+        );
+        _block['input'] = call.arguments;
+        argumentsError = call.argumentsError;
     }
     return _block;
   }
 }
 
-/// Splits a `text/event-stream` body into the `data` of each event.
-///
-/// Transport errors are passed to [onError] and the result is thrown.
-Stream<String> _serverSentData(
-  Stream<List<int>> bytes, {
-  required SeiseiException Function(Object error) onError,
-}) async* {
-  final data = <String>[];
-  final lines = bytes
-      .transform(utf8.decoder)
-      .transform(const LineSplitter())
-      .handleError(
-        (Object error) => throw onError(error),
-        test: (error) => error is! SeiseiException,
-      );
-  await for (final line in lines) {
-    if (line.isEmpty) {
-      if (data.isNotEmpty) {
-        yield data.join('\n');
-        data.clear();
-      }
-      continue;
-    }
-    if (line.startsWith('data:')) {
-      final value = line.substring(5);
-      data.add(value.startsWith(' ') ? value.substring(1) : value);
-    }
-  }
-  if (data.isNotEmpty) yield data.join('\n');
-}
-
-Object? _decodeJson(String source) {
-  try {
-    return jsonDecode(source);
-  } on FormatException catch (error) {
-    throw SeiseiException(
-      SeiseiErrorCode.decodeFailed,
-      'The Anthropic API returned invalid JSON: ${error.message}',
-      source: source,
-    );
-  }
-}
-
-Object? _emptySnapshotFor(Object? snapshot) {
-  return switch (snapshot) {
-    Map<Object?, Object?> _ => const <Object?, Object?>{},
-    List<Object?> _ => const <Object?>[],
-    _ => null,
-  };
-}
-
-Map<String, Object?> _stringKeyed(Map<Object?, Object?> value) {
-  return value.map((key, mapValue) => MapEntry('$key', mapValue));
-}
+/// What a request sends as its prompt, and a fingerprint of it that also
+/// covers the tools.
+typedef _Prompt = ({
+  String? system,
+  List<Map<String, Object?>> messages,
+  int fingerprint,
+});

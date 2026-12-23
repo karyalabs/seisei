@@ -8,19 +8,27 @@ This package is intended for tests and offline examples. It does not call Apple 
 terminal raw value so tests can cover streaming UIs without external model
 calls.
 
+Both fakes behave like a real provider. They check a scripted value against the
+request's `schema`, and refuse a request while `available` is false
+(`providerUnavailable`), when it needs a capability they lack
+(`unsupportedCapability`), or when a fake without
+`ModelCapability.onDeviceInference` gets a request that may not leave the device
+(`privacyPolicyRejected`). `ScriptedProvider` is an on-device model by default;
+pass `capabilities` without `onDeviceInference` to script a cloud model.
+
 `ScriptedProvider` answers each request with the next scripted reply (a
 value, tool calls, an error or a reply that never arrives) and records every
 request, for multi-step flows such as `SeiseiClient.run` and router
-fallback. `ReplayProvider` and `replayRun` replay a saved `RunLog`, answering
-approvals as the log did, so a recorded agent flow is a plain unit test. `testProviderErrorConformance` registers the timeout and
-cancellation tests every provider should pass, and `throwsSeiseiError`
-matches a `SeiseiException` by code.
+fallback. A reply can report token `usage`. `ReplayProvider` and `replayRun`
+replay a saved `RunLog`, answering approvals as the log did and failing where it
+failed, so a recorded agent flow, or a bug report, is a plain unit test.
+`testProviderErrorConformance` registers the timeout and cancellation tests
+every provider should pass, and `throwsSeiseiError` matches a
+`SeiseiException` by code.
 
 ## Getting started
 
-```sh
-dart pub add dev:seisei_test:^0.3.0-dev.0
-```
+[Add it from git](../../README.md#install-from-git) under `dev_dependencies`.
 
 <!-- readme-snippet: check -->
 ```dart
@@ -29,7 +37,7 @@ import 'package:seisei_test/seisei_test.dart';
 import 'package:test/test.dart';
 
 void main() {
-  test('should retry on the backup provider', () async {
+  test('should fall back to the backup provider', () async {
     final primary = ScriptedProvider(
       id: 'primary',
       replies: const [
@@ -47,10 +55,9 @@ void main() {
     );
 
     final response = await client.generate(
-      GenerationRequest<String>(
-        prompt: 'Hi',
+      GenerationRequest.text(
+        'Hi',
         privacyPolicy: PrivacyPolicy.cloudAllowed,
-        decode: (raw) => '$raw',
       ),
     );
 

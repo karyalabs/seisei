@@ -154,13 +154,50 @@ class Bad {
     });
 
     test('should reject recursive schemas', () async {
-      await _expectError('''
+      for (final (source, message) in [
+        (
+          '''
 @GenerateSchema()
 class Node {
   const Node({this.next});
   final Node? next;
 }
-''', contains('Recursive schemas are not supported'));
+''',
+          'Node refers to itself.',
+        ),
+        (
+          '''
+@GenerateSchema()
+class Folder {
+  const Folder(this.files);
+  final List<File> files;
+}
+
+@GenerateSchema()
+class File {
+  const File(this.parent);
+  final Folder? parent;
+}
+''',
+          'Folder refers to itself through File.',
+        ),
+        (
+          '''
+@GenerateSchema()
+sealed class Block {
+  const Block();
+}
+
+class Quote extends Block {
+  const Quote(this.children);
+  final List<Block> children;
+}
+''',
+          'Quote refers to itself through Block.',
+        ),
+      ]) {
+        await _expectError(source, contains(message));
+      }
     });
 
     test('should reject duplicate JSON keys', () async {

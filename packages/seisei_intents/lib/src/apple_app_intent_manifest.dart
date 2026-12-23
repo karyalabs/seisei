@@ -99,13 +99,16 @@ final class AppleAppIntentManifestException implements Exception {
 
 /// Writes generated Apple App Intent Swift source files from a manifest.
 abstract final class AppleAppIntentManifestGenerator {
-  /// Writes one `.swift` file per manifest action into [outputDirectory].
+  /// Writes one `.swift` file per manifest action into [outputDirectory],
+  /// and `SeiseiAppShortcuts.swift` with the app's `AppShortcutsProvider`
+  /// when any action has a shortcut.
+  ///
+  /// Actions can share an enum: it is declared once, in the file of the
+  /// first action that uses it.
   static Future<List<File>> writeSources(
     AppleAppIntentManifest manifest, {
     required Directory outputDirectory,
   }) async {
-    await outputDirectory.create(recursive: true);
-
     final issues = <String>[];
     final seenTypeNames = <String>{};
     for (final action in manifest.actions) {
@@ -117,17 +120,35 @@ abstract final class AppleAppIntentManifestGenerator {
       throw AppleAppIntentManifestException(List.unmodifiable(issues));
     }
 
-    final files = <File>[];
+    const shortcutsTypeName = 'SeiseiAppShortcuts';
+    final shortcuts = {
+      for (final action in manifest.actions)
+        action.resolvedTypeName: ?action.shortcut,
+    };
+    final sources = <String, String>{};
+    final declaredTypes = <String, String>{
+      if (shortcuts.isNotEmpty) shortcutsTypeName: 'shortcuts',
+    };
     for (final action in manifest.actions) {
-      final source = AppleAppIntentSourceGenerator.sourceForAction(
+      sources[action.resolvedTypeName] = appIntentSource(
         action.action,
         typeName: action.typeName,
-        shortcut: action.shortcut,
         accessLevel: manifest.accessLevel,
+        declaredTypes: declaredTypes,
       );
-      final file = File(
-        '${outputDirectory.path}/${action.resolvedTypeName}.swift',
-      );
+    }
+    if (shortcuts.isNotEmpty) {
+      sources[shortcutsTypeName] =
+          AppleAppIntentSourceGenerator.sourceForShortcuts(
+            shortcuts,
+            accessLevel: manifest.accessLevel,
+          );
+    }
+
+    await outputDirectory.create(recursive: true);
+    final files = <File>[];
+    for (final MapEntry(key: name, value: source) in sources.entries) {
+      final file = File('${outputDirectory.path}/$name.swift');
       await file.writeAsString(source);
       files.add(file);
     }
@@ -161,6 +182,14 @@ AppleAppIntentManifestAction? _parseAction(
     issues,
   );
   final shortcut = _readShortcut(json, path, issues);
+  final exposure = json['exposure'] == null
+      ? AppActionExposure.toolAndPlatform
+      : AppActionExposure.values.asNameMap()[json['exposure']];
+  if (exposure == null) {
+    issues.add(
+      '$path.exposure: expected toolOnly, platformOnly or toolAndPlatform',
+    );
+  }
 
   if (id == null || title == null || description == null) {
     return null;
@@ -172,6 +201,7 @@ AppleAppIntentManifestAction? _parseAction(
       title: title,
       description: description,
       parameters: parameters ?? const {},
+      exposure: exposure ?? AppActionExposure.toolAndPlatform,
     ),
     typeName: typeName,
     shortcut: shortcut,

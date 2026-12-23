@@ -1,8 +1,8 @@
 name: seisei_schema
 description: "Discontinued: Structured output schemas and validation helpers for Seisei now ships in seisei. This release only re-exports package:seisei."
 version: 0.2.0-dev.0
-repository: https://github.com/devaryakjha/seisei
-issue_tracker: https://github.com/devaryakjha/seisei/issues
+repository: https://github.com/karyalabs/seisei
+issue_tracker: https://github.com/karyalabs/seisei/issues
 
 environment:
   sdk: ">=3.11.0 <4.0.0"

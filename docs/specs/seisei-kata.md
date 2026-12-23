@@ -10,31 +10,51 @@ any agent: scoped grants, revision checks, revocation.
 
 ## Shape
 
-`AgentSession.tools({prefix = 'kata', applyEffect = Effect.write})` returns:
+`AgentSession.tools({prefix = 'kata', applyEffect = Effect.write, pageSize = 25})`
+returns:
 
 | Tool | Effect | Input | Result |
 | --- | --- | --- | --- |
-| `<prefix>_describe` | read | none | `{code: ok, grants}`, or `{code: expired \| revoked}` |
-| `<prefix>_apply` | `applyEffect` | `{grant, revision, intent}` | `{code, message?, grant?, grants?}` |
+| `<prefix>_describe` | read | `{grant?, from?}` | `{code: ok, grants}`, or a rejection |
+| `<prefix>_apply` | `applyEffect` | `{grant, revision, intents}` | `{code, grant, stopped?}`, or a rejection |
 
-- The apply tool's schema lists the grant names and the union of intent
-  types open when `tools()` is called. Intent fields are left open
-  (`allowUnknown`); kata's strict intent decoder checks them and its error
-  message goes back to the model with `invalid`.
-- The tools add the session id and the `kata.agent` envelope. The model
-  never sees or sends the session id.
-- Every kata outcome is a tool result, not a tool error, so the model can
-  recover: `changed`/`unchanged` carry the grant's fresh description,
-  `stale` carries every open grant so the model can retry at the new
-  revision.
-- Grants decide what may change; Seisei's approval policy decides whether a
-  change runs. With the default `ApprovalPolicy.standard` the apply tool
-  asks first. Pass `applyEffect: Effect.read` only for grants whose changes
-  are harmless to repeat, such as highlighting.
-- Tool names use `_` because OpenAI and Anthropic reject dots in names.
+A rejection is `{code, message, grant?}`.
 
-## Follow-ups
+- **Schema.** `intents` is a list of a `Schema.tagged` on `type`, built from
+  `KataIntent.schemas` for the intent types the grants allow when `tools()`
+  is called. Grants that allow no intent are not offered to the apply tool.
+  There are no open objects, so Apple Foundation Models can generate it.
+  Two of kata's schemas are changed on the way:
+  - The `\S` pattern on IDs is dropped. A guided generator may match a
+    pattern against the whole text, which would allow one-letter IDs only.
+    kata still rejects blank IDs.
+  - `selection.update` maps IDs to flags; the model writes a list of
+    `{id, selected}` and the tool makes the map.
+- **Batches.** The input is always a list. One change to a tile is one intent
+  with its `id`. Several, such as a move and a resize, take a grab, the changes
+  and a drop, which would otherwise be a generation and an approval each. kata checks the types and the revision before anything runs,
+  then applies in order and stops at the first rejection. The intents before
+  it stay applied, so the result is `changed` with
+  `stopped: {code, message}`, where the message starts with the index.
+- **Pages.** A grant with more items than `pageSize` has
+  `page: {from, total, next?}`. The model passes the grant's name and `next`
+  as `from`. The tools keep kata's own cursor for each number, because it
+  holds the session id, and it makes kata answer `stale` when the grant
+  changed between two pages. Replies to `apply` carry the first page.
+- **Session id.** The tools add it and the `kata.agent` envelope. The model
+  never sees or sends it.
+- **Results.** Every kata outcome is a tool result, not a tool error, with a
+  message that says what to do next. `stale` carries that grant's fresh
+  description. Arguments that break the schema are the usual
+  `invalid_arguments` error from `Tool`.
+- **Approval.** Grants decide what may change; Seisei's approval policy
+  decides whether a change runs. With `ApprovalPolicy.standard` the apply
+  tool asks first. Pass `applyEffect: Effect.read` only for grants whose
+  changes are harmless to repeat, such as highlighting.
+- **Names.** Tool names use `_` because OpenAI and Anthropic reject dots.
 
-- kata could publish a kiso schema per intent type (a `Schema.tagged` on
-  `type`); the apply tool would then send exact intent shapes instead of an
-  open object.
+## Not checked
+
+The schema passes the Foundation Models encoder, but no real on-device model
+has generated from it yet. Its definition names contain the dots of kata's
+wire types, such as `Grab_arrangement.grab`.

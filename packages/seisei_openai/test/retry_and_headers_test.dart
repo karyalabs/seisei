@@ -17,7 +17,7 @@ GenerationRequest<String> _request({Duration? timeout}) {
   );
 }
 
-const _fastRetry = OpenAiRetryPolicy(initialDelay: Duration.zero);
+const _fastRetry = RetryPolicy(initialDelay: Duration.zero);
 
 void main() {
   late FakeOpenAiServer server;
@@ -29,7 +29,7 @@ void main() {
   tearDown(() => server.close());
 
   OpenAiCompatibleProvider provider({
-    OpenAiRetryPolicy? retry,
+    RetryPolicy? retry,
     Future<Map<String, String>> Function()? headersProvider,
     bool streamUsage = true,
   }) {
@@ -44,34 +44,6 @@ void main() {
     addTearDown(result.close);
     return result;
   }
-
-  group('OpenAiRetryPolicy', () {
-    test('should back off exponentially up to the maximum', () {
-      const policy = OpenAiRetryPolicy(
-        maxAttempts: 5,
-        initialDelay: Duration(seconds: 1),
-        maxDelay: Duration(seconds: 3),
-      );
-
-      expect(policy.delayAfter(1), const Duration(seconds: 1));
-      expect(policy.delayAfter(2), const Duration(seconds: 2));
-      expect(policy.delayAfter(3), const Duration(seconds: 3));
-      expect(policy.delayAfter(5), isNull);
-    });
-
-    test('should use Retry-After and give up when it is too long', () {
-      const policy = OpenAiRetryPolicy(maxDelay: Duration(seconds: 10));
-
-      expect(
-        policy.delayAfter(1, retryAfter: const Duration(seconds: 4)),
-        const Duration(seconds: 4),
-      );
-      expect(
-        policy.delayAfter(1, retryAfter: const Duration(minutes: 1)),
-        isNull,
-      );
-    });
-  });
 
   group('retries', () {
     test('should not retry without a policy', () async {
@@ -108,7 +80,7 @@ void main() {
 
       await expectLater(
         provider(retry: _fastRetry).generate(_request()),
-        throwsSeiseiError(SeiseiErrorCode.providerUnavailable),
+        throwsSeiseiError(SeiseiErrorCode.invalidRequest),
       );
       expect(server.requests, hasLength(1));
     });
@@ -133,7 +105,7 @@ void main() {
         ..enqueue(JsonReply(completionBody(content: 'ok')));
 
       final response = await provider(
-        retry: const OpenAiRetryPolicy(initialDelay: Duration(minutes: 1)),
+        retry: const RetryPolicy(initialDelay: Duration(minutes: 1)),
       ).generate(_request());
 
       expect(response.value, 'ok');
@@ -146,7 +118,7 @@ void main() {
 
       await expectLater(
         provider(
-          retry: const OpenAiRetryPolicy(initialDelay: Duration(seconds: 5)),
+          retry: const RetryPolicy(initialDelay: Duration(seconds: 5)),
         ).generate(_request(timeout: const Duration(milliseconds: 100))),
         throwsSeiseiError(SeiseiErrorCode.timeout),
       );

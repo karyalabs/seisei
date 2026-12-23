@@ -22,7 +22,10 @@ hosted apps need OpenAI's approval first (its interest form).
 
 It uses `dart:io`, so it runs on Android, iOS and desktop, not the web.
 
-## Usage
+## Getting started
+
+[Add `seisei`, `seisei_openai` and `seisei_chatgpt` from
+git](../../README.md#install-from-git).
 
 ```dart
 final account = ChatGptAccount(store: mySecureStore, appName: 'Canvas');
@@ -47,6 +50,15 @@ Implement `ChatGptStore` over the platform's secure storage (Keychain,
 Android Keystore): it holds the refresh token.
 
 When the app has used the share of the plan the person allowed, requests
-fail with a `RateLimitedException` whose source is an `OpenAiApiError` with
-`OpenAiResponsesProvider.planUsageLimitCode`. Do not retry; send the person
-to `ChatGptAccount.usageSettings`.
+fail with a `RateLimitedException` that has `isQuota` set. `RetryPolicy` never
+retries it; send the person to `ChatGptAccount.usageSettings`.
+
+A failed token refresh ends the sign-in only when OpenAI says the refresh
+token is no longer good. Offline, requests fail with `network`, and when
+OpenAI is busy with `providerUnavailable`; the person stays signed in.
+
+A plan takes no `temperature` or `maxOutputTokens`, so the provider does not
+send them.
+
+Requests leave the device, so they need `PrivacyPolicy.cloudAllowed` or a
+router with `allowCloudFallback: true`.

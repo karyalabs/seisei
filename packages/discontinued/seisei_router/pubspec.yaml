@@ -1,8 +1,8 @@
 name: seisei_router
 description: "Discontinued: Provider routing, fallback, capability, and privacy policy decisions for Seisei now ships in seisei. This release only re-exports package:seisei."
 version: 0.2.0-dev.0
-repository: https://github.com/devaryakjha/seisei
-issue_tracker: https://github.com/devaryakjha/seisei/issues
+repository: https://github.com/karyalabs/seisei
+issue_tracker: https://github.com/karyalabs/seisei/issues
 
 environment:
   sdk: ">=3.11.0 <4.0.0"

@@ -1,9 +1,25 @@
 ## Unreleased
 
+- **Breaking:** App Shortcuts compile and work. The app name in a phrase is
+  written as Swift interpolation instead of literal text, and every shortcut
+  goes into one `AppShortcutsProvider` in `SeiseiAppShortcuts.swift`, since
+  Apple allows an app one provider. `sourceForAction(shortcut:)` is replaced
+  by `sourceForShortcuts`. More than ten shortcuts, or a phrase without
+  `\(.applicationName)`, are errors.
+- **Breaking:** the manifest reads `exposure`, and a `toolOnly` action is
+  rejected instead of being offered to the system.
+- An enum that several actions use is declared once, and two types with the
+  same name are an error. Parameters and enum values that are Swift keywords
+  are written so they compile; `executor`, `perform` and `seiseiInvocation`
+  are rejected as parameter names.
+- **Breaking:** `AppActionBridge.tools()` names each tool after its action id
+  with every character a model API rejects replaced by `_`, so
+  `notes.create` becomes `notes_create`. Events and saved run logs carry the
+  new name; the action is still invoked by its id.
 - **Breaking:** wire decoders (`AppActionDefinition.fromJson`,
   `AppEntityQueryInvocation.fromJson`) throw kiso's `DecodeException`, with
   a JSON Pointer to the bad field.
-- **Breaking:** the Dart SDK lower bound is now `3.11.0`, the floor of the
+- **Breaking:** the Dart SDK lower bound is now `3.14.0`, the floor of the
   shared `kiso` package.
 - **Breaking:** `AppActionBridge.toolDefinitions()` and `toolHandlers()` are
   replaced by `tools()`, which returns typed Seisei `Tool`s for
@@ -18,7 +34,7 @@ changes listed under it too.
 
 - Raise the Flutter lower bound to `3.35.0`, the oldest release that ships
   the Dart `3.9` the package needs; CI now tests that minimum.
-  ([#34](https://github.com/devaryakjha/seisei/issues/34))
+  ([#34](https://github.com/karyalabs/seisei/issues/34))
 - **Breaking:** this package is pure Dart again. `SeiseiFlutterIntentsRuntime`
   and the iOS and macOS plugin (`SeiseiFlutterIntentsEngineHost`) move to
   the new `seisei_intents_flutter` package; add it and import
@@ -31,7 +47,7 @@ changes listed under it too.
   an `ArgumentError` for an unknown `mode`.
 - Add `AppActionBridge.toolDefinitions()` and `toolHandlers()`, which turn
   tool-callable app actions into tools and `SeiseiClient.runTools`
-  handlers. ([#25](https://github.com/devaryakjha/seisei/issues/25))
+  handlers. ([#25](https://github.com/karyalabs/seisei/issues/25))
 
 ## 0.2.0-dev.0
 

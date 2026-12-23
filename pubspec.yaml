@@ -17,6 +17,8 @@ workspace:
   - packages/seisei_kata
   - packages/seisei_openai
   - packages/seisei_anthropic
+  - packages/seisei_gemini
+  - packages/seisei_http
   - packages/seisei_chatgpt
   - packages/seisei_generator
   - packages/discontinued/seisei_schema
@@ -34,11 +36,12 @@ dev_dependencies:
 # hosted kiso and tagflow, so these overrides keep one source of each.
 # Switch back to version numbers in one pass at a release milestone.
 dependency_overrides:
+  # Pinned to karyalabs/kata#296; back to `rebuild` once it merges.
   kata:
     git:
       url: https://github.com/karyalabs/kata.git
       path: packages/kata
-      ref: rebuild
+      ref: 6791efacdbefede9c9a982233c39793fceb22e54
   kiso:
     git:
       url: https://github.com/karyalabs/kiso.git

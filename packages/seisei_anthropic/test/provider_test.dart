@@ -1,6 +1,9 @@
 @TestOn('vm')
 library;
 
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:seisei/seisei.dart';
 import 'package:seisei_anthropic/seisei_anthropic.dart';
 import 'package:test/test.dart';
@@ -28,9 +31,17 @@ void main() {
   test('should generate text and send the Messages API shape', () async {
     server.enqueue(
       FakeReply.json(
-        messageBody([
-          {'type': 'text', 'text': 'Hi there'},
-        ]),
+        {
+          ...messageBody([
+            {'type': 'text', 'text': 'Hi there'},
+          ]),
+          'usage': {
+            'input_tokens': 3,
+            'cache_creation_input_tokens': 10,
+            'cache_read_input_tokens': 100,
+            'output_tokens': 5,
+          },
+        },
       ),
     );
 
@@ -45,7 +56,8 @@ void main() {
 
     expect(response.value, 'Hi there');
     expect(response.finishReason, FinishReason.stop);
-    expect(response.usage?.totalTokens, 8);
+    expect(response.usage?.inputTokens, 113);
+    expect(response.usage?.outputTokens, 5);
     final request = server.requests.single;
     expect(request.headers.value('x-api-key'), 'sk-ant-test');
     expect(
@@ -60,6 +72,50 @@ void main() {
         'role': 'user',
         'content': [
           {'type': 'text', 'text': 'Say hi'},
+        ],
+      },
+    ]);
+  });
+
+  test('should send images as image blocks before the text', () async {
+    server.enqueue(
+      FakeReply.json(
+        messageBody([
+          {'type': 'text', 'text': 'a cat'},
+        ]),
+      ),
+    );
+    final jpeg = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0]);
+
+    await provider.generate(
+      GenerationRequest<String>(
+        prompt: 'What is this?',
+        images: [
+          GenerationImage.bytes(jpeg),
+          GenerationImage.url(Uri.parse('https://a.test/cat.png')),
+        ],
+        decode: (raw) => raw! as String,
+        privacyPolicy: PrivacyPolicy.cloudAllowed,
+      ),
+    );
+
+    expect(server.requests.single.body['messages'], [
+      {
+        'role': 'user',
+        'content': [
+          {
+            'type': 'image',
+            'source': {
+              'type': 'base64',
+              'media_type': 'image/jpeg',
+              'data': '/9j/4A==',
+            },
+          },
+          {
+            'type': 'image',
+            'source': {'type': 'url', 'url': 'https://a.test/cat.png'},
+          },
+          {'type': 'text', 'text': 'What is this?'},
         ],
       },
     ]);
@@ -293,4 +349,218 @@ void main() {
       ),
     );
   });
+
+  test('should not return tool calls from a reply to discard', () async {
+    for (final (stopReason, code) in [
+      ('max_tokens', SeiseiErrorCode.truncated),
+      ('schema_enforcement_failed', SeiseiErrorCode.decodeFailed),
+    ]) {
+      server.enqueue(
+        FakeReply.json(
+          messageBody([
+            {'type': 'tool_use', 'id': 't', 'name': 'delete', 'input': {}},
+          ], stopReason: stopReason),
+        ),
+      );
+      await expectLater(
+        provider.generate(_conversation(const [GenerationMessage.user('Hi')])),
+        throwsA(isA<SeiseiException>().having((e) => e.code, 'code', code)),
+      );
+    }
+  });
+
+  test('should report a refusal that cuts off a tool call', () async {
+    server.enqueue(
+      const FakeReply.sse([
+        {
+          'type': 'content_block_start',
+          'index': 0,
+          'content_block': {
+            'type': 'tool_use',
+            'id': 't',
+            'name': 'look',
+            'input': <String, Object?>{},
+          },
+        },
+        {
+          'type': 'content_block_delta',
+          'index': 0,
+          'delta': {'type': 'input_json_delta', 'partial_json': '{"at":"Pa'},
+        },
+        {
+          'type': 'message_delta',
+          'delta': {'stop_reason': 'refusal'},
+        },
+      ]),
+    );
+
+    await expectLater(
+      provider
+          .stream(_conversation(const [GenerationMessage.user('Hi')]))
+          .drain<void>(),
+      throwsA(
+        isA<SeiseiException>().having(
+          (e) => e.code,
+          'code',
+          SeiseiErrorCode.refused,
+        ),
+      ),
+    );
+  });
+
+  test(
+    'should pass on what was wrong with arguments that are not JSON',
+    () async {
+      server.enqueue(
+        const FakeReply.sse([
+          {
+            'type': 'content_block_start',
+            'index': 0,
+            'content_block': {
+              'type': 'tool_use',
+              'id': 't',
+              'name': 'look',
+              'input': <String, Object?>{},
+            },
+          },
+          {
+            'type': 'content_block_delta',
+            'index': 0,
+            'delta': {'type': 'input_json_delta', 'partial_json': '{at: Pune}'},
+          },
+          {
+            'type': 'message_delta',
+            'delta': {'stop_reason': 'tool_use'},
+          },
+          {'type': 'message_stop'},
+        ]),
+      );
+
+      final chunks = await provider
+          .stream(_conversation(const [GenerationMessage.user('Hi')]))
+          .toList();
+
+      final call = chunks.last.toolCalls.single;
+      expect(call.arguments, isEmpty);
+      expect(call.argumentsError, contains('not valid JSON'));
+    },
+  );
+
+  test('should report a missing API key as unauthorized', () async {
+    final provider = AnthropicProvider(model: 'claude-sonnet-5-5', apiKey: ' ');
+    final request = GenerationRequest.text(
+      'Hi',
+      privacyPolicy: PrivacyPolicy.cloudAllowed,
+    );
+    final unauthorized = throwsA(
+      isA<SeiseiException>().having(
+        (error) => error.code,
+        'code',
+        SeiseiErrorCode.unauthorized,
+      ),
+    );
+
+    expect((await provider.availability()).isAvailable, isFalse);
+    await expectLater(provider.generate(request), unauthorized);
+    await expectLater(provider.stream(request).drain<void>(), unauthorized);
+  });
+
+  test('should drop thinking once the prompt before it changed', () async {
+    final history = <GenerationMessage>[];
+    for (final id in ['a', 'b']) {
+      history.add(GenerationMessage.user('Question $id'));
+      server.enqueue(
+        FakeReply.json(
+          messageBody([
+            {'type': 'thinking', 'thinking': '', 'signature': 'sig-$id'},
+            {'type': 'tool_use', 'id': id, 'name': 'look', 'input': {}},
+          ], stopReason: 'tool_use'),
+        ),
+      );
+      final reply = await provider.generate(_conversation(history));
+      history.addAll([
+        GenerationMessage.assistant(toolCalls: reply.toolCalls),
+        GenerationMessage.toolResult(
+          ToolResult(callId: id, name: 'look', content: 'ok'),
+        ),
+      ]);
+    }
+
+    Future<int> thinkingSent(GenerationRequest<String> request) async {
+      server.enqueue(
+        FakeReply.json(
+          messageBody([
+            {'type': 'text', 'text': 'Done.'},
+          ]),
+        ),
+      );
+      await provider.generate(request);
+      return RegExp('"thinking"')
+              .allMatches(jsonEncode(server.requests.last.body['messages']))
+              .length ~/
+          2;
+    }
+
+    expect(await thinkingSent(_conversation(history)), 2);
+    expect(await thinkingSent(_conversation(history.sublist(3))), 0);
+    expect(
+      await thinkingSent(_conversation(history, instructions: 'New.')),
+      0,
+    );
+  });
+
+  test('should tell a reached spend limit from a rate limit', () async {
+    for (final (status, error) in [
+      (
+        429,
+        {
+          'type': 'rate_limit_error',
+          'message': 'You have reached your API usage limits: ...',
+          'details': {'error_code': 'enforced_spend_limit_reached'},
+        },
+      ),
+      (
+        400,
+        {
+          'type': 'invalid_request_error',
+          'message': 'You have reached your specified API usage limits.',
+        },
+      ),
+      (
+        429,
+        {
+          'type': 'rate_limit_error',
+          'message': 'Contract limit.',
+          'details': {'error_code': 'contract_spend_limit_reached'},
+        },
+      ),
+      (
+        402,
+        {
+          'type': 'billing_error',
+          'message': 'Linked organization limit.',
+          'details': {'error_code': 'linked_organization_spend_limit_reached'},
+        },
+      ),
+    ]) {
+      server.enqueue(FakeReply.json({'error': error}, statusCode: status));
+      await expectLater(
+        provider.generate(_conversation(const [GenerationMessage.user('Hi')])),
+        throwsA(
+          isA<RateLimitedException>().having((e) => e.isQuota, 'quota', isTrue),
+        ),
+      );
+    }
+  });
 }
+
+GenerationRequest<String> _conversation(
+  List<GenerationMessage> messages, {
+  String? instructions,
+}) => GenerationRequest<String>.conversation(
+  messages: [...messages],
+  instructions: instructions,
+  tools: const [ToolDefinition(name: 'look', description: 'Looks.')],
+  decode: (raw) => raw as String? ?? '',
+  privacyPolicy: PrivacyPolicy.cloudAllowed,
+);

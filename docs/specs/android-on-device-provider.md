@@ -93,7 +93,7 @@ checks, and capabilities are only advertised when Seisei can honor them.
 | `onDeviceInference` | `checkStatus()` is `AVAILABLE` | Always true when available; inference never leaves the device. |
 | `streaming` | available | Text deltas from `generateContentStream`. |
 | `structuredGeneration` | available | Through JSON prompting plus Dart-side validation (see below), not the KSP API. |
-| `imageInput` | available | Only once the core request model has media segments; not advertised before that. |
+| `imageInput` | never, for now | The core request carries images, but the plugin does not send them yet. |
 | `toolCalling` | never, for now | Revisit when the Prompt API documents tool calling. |
 
 Availability states map like this:
@@ -128,9 +128,19 @@ these become its values.
 - With the router, a typical Android chain is `android_gemini_nano` then a
   cloud provider. `onDeviceOnly` requests stop after the first; the router
   already enforces that through capabilities and privacy checks.
-- Runtime failures that only show up mid-request (`BUSY`, quota,
-  `BACKGROUND_USE_BLOCKED`) are mapped to `SeiseiErrorCode.providerUnavailable`
-  with the native code in `source`, so the router can fall back.
+- Runtime failures that only show up mid-request keep the native error in
+  `source`. The router falls back on all of them except `CANCELLED` and the
+  policy refusals:
+
+  | Native code | `SeiseiErrorCode` |
+  | --- | --- |
+  | `BUSY` | `rateLimited` |
+  | `PER_APP_BATTERY_USE_QUOTA_EXCEEDED` | `rateLimited` with `isQuota` |
+  | `REQUEST_TOO_LARGE` | `contextLengthExceeded` |
+  | `REQUEST_TOO_SMALL` | `invalidRequest` |
+  | `REQUEST_PROCESSING_ERROR`, `RESPONSE_PROCESSING_ERROR`, `RESPONSE_GENERATION_ERROR` (policy checks) | `refused` |
+  | `CANCELLED` | `cancelled` |
+  | anything else, such as `BACKGROUND_USE_BLOCKED` | `providerUnavailable` |
 
 ## Structured Output Strategy
 
@@ -147,8 +157,8 @@ Proposed approach for the first version:
 2. Parse the model's text as JSON, then validate it with
    the `ObjectSchema` before calling `request.decode`.
 3. On a parse or validation failure, retry once with the validation errors
-   appended. A second failure throws `SeiseiException(decodeFailed)` with the raw
-   text.
+   appended. A second failure throws `SeiseiException(decodeFailed)`. A reply
+   whose finish reason is `MAX_TOKENS` throws `truncated` without a retry.
 4. While streaming, emit text deltas and, when a prefix parses as a JSON
    object that decodes, a `partialValue`. Reuse the snapshot diffing that
    `seisei_apple` already uses for `outputOps`.
@@ -213,10 +223,7 @@ final class GeminiNanoConfig {
   const GeminiNanoConfig({
     this.preference = GeminiNanoPreference.full,
     this.releaseStage = GeminiNanoReleaseStage.stable,
-    this.temperature,
     this.topK,
-    this.seed,
-    this.maxOutputTokens,
   });
 }
 
@@ -224,15 +231,16 @@ abstract interface class GeminiNanoBackend {
   Future<GeminiNanoStatus> status(GeminiNanoConfig config);
   Stream<GeminiNanoDownloadEvent> download(GeminiNanoConfig config);
   Future<void> warmup(GeminiNanoConfig config);
-  Future<String> generate(GeminiNanoRequest request);
-  Stream<String> stream(GeminiNanoRequest request);
+  Future<GeminiNanoReply> generate(GeminiNanoRequest request);
+  Stream<GeminiNanoReply> stream(GeminiNanoRequest request);
   Future<int> countTokens(GeminiNanoRequest request);
 }
 ```
 
-Per-request overrides travel in `GenerationRequest.metadata` under keys
-prefixed `seisei.android.` (for example `seisei.android.temperature`), the
-same pattern as `seisei.apple.schemaPath`.
+The temperature, seed and output limit of a request come from
+`GenerationRequest.options`. ML Kit takes a temperature from 0 to 1, so a
+higher one is sent as 1. A `GeminiNanoReply` has the text and the finish
+reason; in a stream, each one has the text it adds.
 
 ## Native Bridge
 
@@ -245,6 +253,10 @@ same pattern as `seisei.apple.schemaPath`.
   and closes it when the engine detaches.
 - Coroutines run on a plugin scope; a cancelled Dart stream subscription
   cancels the collecting coroutine so inference stops.
+- The plugin keeps one table of request ids and one listener per event channel
+  for the whole engine, so all Dart backends on the same channels share their
+  ids, streams and download. A new listener, as after a hot restart, stops
+  the streams of the one before.
 - Errors cross the channel as `PlatformException(code, message, details)`
   where `code` is the ML Kit error name (`BUSY`,
   `BACKGROUND_USE_BLOCKED`, `PER_APP_BATTERY_USE_QUOTA_EXCEEDED`,
@@ -298,12 +310,14 @@ optional local smoke.
 - How good is JSON-prompted output on nano-v2 without system instructions?
   Needs measurement on a real device before structured generation is
   advertised for nano-v2.
-- Should the provider auto-retry `BUSY` with backoff, or always surface it so
-  the router can fall back immediately?
 - Is the foreground-only rule worth checking up front via the app lifecycle,
   or only on the native error?
 - Does the ~4,000 token input limit need a `ModelCapability` or request
-  metadata so the router can skip the provider for long prompts?
+  metadata so the router can skip the provider for long prompts? Today a long
+  prompt is tried, fails with `contextLengthExceeded`, and the router moves on.
+
+Decided: the provider does not retry `BUSY` itself. It is `rateLimited`, so an
+app can add `withRetry`, and a router falls back at once without it.
 - When Gemini Nano 4's tool calling ships, does it map onto `ToolDefinition`
   JSON schemas at runtime, or will it share the KSP-only limitation?
 

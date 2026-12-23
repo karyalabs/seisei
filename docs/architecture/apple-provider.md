@@ -88,16 +88,15 @@ The provider should map Apple availability into Seisei capabilities:
 
 - `system` available: structured generation, text generation, local inference, privacy-compatible on-device execution.
 - `fm respond --schema`: structured output support for local CLI probes.
-- native method-channel bridge: plain system-model text generation and
-  schema-backed generation when the request supplies a JSON-encoded
-  FoundationModels schema file.
+- native method-channel bridge: plain system-model text generation, and
+  schema-backed generation with the schema sent along with the request.
 - `FoundationModelsSchemaEncoder`: maps the generic `seisei`
-  `ObjectSchema` contract into FoundationModels schema JSON and provider
-  metadata, including nested objects, string enums, field-level `anyOf`
+  `ObjectSchema` contract into FoundationModels schema JSON, including nested objects, string enums, field-level `anyOf`
   unions, numeric ranges, string patterns, arrays, and optional fields.
 - streaming: `AppleFoundationModelsProvider.stream` uses backend streams that
   emit text deltas and a terminal decoded value for the system model.
-- `fm respond --image`: multimodal input support after the core request model includes media segments.
+- `fm respond --image`: image input is possible in the CLI. The provider does
+  not send images yet, so it does not report `imageInput`.
 
 ## Routing Rules
 

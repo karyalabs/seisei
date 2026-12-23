@@ -1,3 +1,5 @@
+import 'package:seisei/seisei.dart';
+
 /// Backend abstraction for Gemini Nano on Android.
 ///
 /// `seisei_android_flutter` implements it over platform channels with the
@@ -13,12 +15,13 @@ abstract interface class GeminiNanoBackend {
   /// Loads the model for [config] into memory ahead of the first request.
   Future<void> warmup(GeminiNanoConfig config);
 
-  /// Generates the whole reply text for [request].
-  Future<String> generate(GeminiNanoRequest request);
+  /// Generates the whole reply for [request].
+  Future<GeminiNanoReply> generate(GeminiNanoRequest request);
 
-  /// Streams the reply text for [request] as deltas. Cancelling the
-  /// subscription stops the native inference.
-  Stream<String> stream(GeminiNanoRequest request);
+  /// Streams the reply for [request] in pieces, each with the text it adds.
+  /// The last one has the finish reason. Cancelling the subscription stops
+  /// the native inference.
+  Stream<GeminiNanoReply> stream(GeminiNanoRequest request);
 }
 
 /// Model status as ML Kit reports it, plus the states the bridge detects
@@ -111,6 +114,19 @@ final class GeminiNanoRequest {
   /// Completes when the caller gives up on the request. Backends should
   /// stop native work when it completes.
   final Future<void>? abortTrigger;
+}
+
+/// A reply, or one piece of a streamed reply.
+final class GeminiNanoReply {
+  /// Creates a reply.
+  const GeminiNanoReply(this.text, {this.finishReason});
+
+  /// The reply's text, or the text this piece adds.
+  final String text;
+
+  /// Why the model stopped, or null when it has not stopped yet or the
+  /// platform does not say.
+  final FinishReason? finishReason;
 }
 
 /// Kind of a [GeminiNanoDownloadEvent].

@@ -24,29 +24,6 @@ void main() {
     expect(availability.capabilities, contains(ModelCapability.streaming));
   });
 
-  test('forwards schema path metadata for schema-backed generation', () async {
-    final backend = _FakeAppleBackend(
-      availabilityResult: const AppleFoundationModelsAvailability(
-        systemAvailable: true,
-      ),
-    );
-    final provider = AppleFoundationModelsProvider(backend: backend);
-
-    await provider.generate(
-      GenerationRequest<String>(
-        prompt: 'Reply as JSON.',
-        metadata: {
-          // ignore: deprecated_member_use_from_same_package, fallback test.
-          AppleFoundationModelsProvider.schemaPathMetadataKey:
-              '/tmp/seisei_schema.json',
-        },
-        decode: (rawValue) => rawValue! as String,
-      ),
-    );
-
-    expect(backend.requests.single.schemaPath, '/tmp/seisei_schema.json');
-  });
-
   test('should pass the request schema to the backend', () async {
     final backend = _FakeAppleBackend(
       availabilityResult: const AppleFoundationModelsAvailability(
@@ -70,7 +47,6 @@ void main() {
       request.schema,
       const FoundationModelsSchemaEncoder().encodeObject(_titleSchema),
     );
-    expect(request.schemaPath, isNull);
     expect(request.isStructured, isTrue);
   });
 
@@ -110,14 +86,14 @@ void main() {
     );
     final provider = AppleFoundationModelsProvider(backend: backend);
 
-    await provider.generate(
+    final response = await provider.generate(
       GenerationRequest<String>.conversation(
         messages: const [
           GenerationMessage.system('Use metric units.'),
           GenerationMessage.user('Weather?'),
         ],
         instructions: 'Be brief.',
-        options: const GenerationOptions(temperature: 0.3, maxOutputTokens: 64),
+        options: const GenerationOptions(temperature: 1.6, maxOutputTokens: 64),
         decode: (rawValue) => rawValue! as String,
       ),
     );
@@ -125,31 +101,85 @@ void main() {
     final request = backend.requests.single;
     expect(request.prompt, 'Weather?');
     expect(request.instructions, 'Be brief.\n\nUse metric units.');
-    expect(request.temperature, 0.3);
+    expect(request.temperature, 1, reason: 'the model takes 0 to 1');
     expect(request.maximumResponseTokens, 64);
+    expect(
+      response.finishReason,
+      isNull,
+      reason: 'the reply may be cut off and nothing says so',
+    );
   });
 
-  test('should reject multi-turn requests it cannot serve', () async {
+  test(
+    'should report unavailable when the backend cannot be reached',
+    () async {
+      final provider = AppleFoundationModelsProvider(
+        backend: FmCliBackend(executable: '/nonexistent/fm'),
+      );
+      final broken = AppleFoundationModelsProvider(
+        backend: FmCliBackend(
+          processRunner: (_, _) => throw StateError('boom'),
+        ),
+      );
+
+      expect(
+        (await provider.availability()).reason,
+        contains('Could not run /nonexistent/fm'),
+      );
+      expect((await broken.availability()).isAvailable, isFalse);
+    },
+  );
+
+  test('should reject a schema the model cannot generate', () async {
+    final provider = AppleFoundationModelsProvider(
+      backend: _FakeAppleBackend(availabilityResult: _available),
+    );
+    final request = GenerationRequest<Object?>(
+      prompt: 'Anything.',
+      schema: const ObjectSchema(required: {'any': Schema.json()}),
+      decode: (rawValue) => rawValue,
+    );
+    final unsupported = throwsA(
+      isA<SeiseiException>().having(
+        (e) => e.code,
+        'code',
+        SeiseiErrorCode.unsupportedCapability,
+      ),
+    );
+
+    await expectLater(provider.generate(request), unsupported);
+    await expectLater(provider.stream(request).drain<void>(), unsupported);
+  });
+
+  test('should reject multi-turn and image requests it cannot serve', () async {
     final backend = _FakeAppleBackend(
       availabilityResult: const AppleFoundationModelsAvailability(
         systemAvailable: true,
       ),
     );
     final provider = AppleFoundationModelsProvider(backend: backend);
-
-    await expectLater(
-      provider.generate(
-        GenerationRequest<String>.conversation(
-          messages: const [
-            GenerationMessage.user('Hi'),
-            GenerationMessage.assistant(text: 'Hello'),
-            GenerationMessage.user('Again'),
-          ],
-          decode: (rawValue) => rawValue! as String,
-        ),
+    final requests = [
+      GenerationRequest<String>.conversation(
+        messages: const [
+          GenerationMessage.user('Hi'),
+          GenerationMessage.assistant(text: 'Hello'),
+          GenerationMessage.user('Again'),
+        ],
+        decode: (rawValue) => rawValue! as String,
       ),
-      throwsA(isA<UnsupportedCapabilityException>()),
-    );
+      GenerationRequest<String>(
+        prompt: 'What is this?',
+        images: [GenerationImage.url(Uri.parse('https://a.test/cat.png'))],
+        decode: (rawValue) => rawValue! as String,
+      ),
+    ];
+
+    for (final request in requests) {
+      await expectLater(
+        provider.generate(request),
+        throwsA(isA<UnsupportedCapabilityException>()),
+      );
+    }
     expect(backend.requests, isEmpty);
   });
 
@@ -236,6 +266,19 @@ void main() {
       'x-order': ['author', 'status', 'title', 'tags'],
       'title': 'Draft',
     });
+  });
+
+  test('should name an unnamed nested object after its path', () {
+    final encoded = const FoundationModelsSchemaEncoder().encodeObject(
+      const ObjectSchema(
+        name: 'Draft',
+        required: {
+          'lines': ListSchema(ObjectSchema(required: {'text': StringSchema()})),
+        },
+      ),
+    );
+
+    expect((encoded[r'$defs']! as Map).keys, ['Draft_lines_union_item']);
   });
 
   test('encodes field-level unions as FoundationModels anyOf JSON', () {
@@ -414,7 +457,7 @@ void main() {
     });
   });
 
-  test('writes FoundationModels schema files and provider metadata', () async {
+  test('writes FoundationModels schema files', () async {
     final directory = await Directory.systemTemp.createTemp(
       'seisei_afm_schema_test_',
     );
@@ -433,11 +476,6 @@ void main() {
 
     expect(file.path, endsWith('/draft.json'));
     expect(await file.readAsString(), contains('"title": "Draft"'));
-    // ignore: deprecated_member_use_from_same_package, kept until 0.4.0.
-    expect(encoder.metadataForFile(file), {
-      // ignore: deprecated_member_use_from_same_package, kept until 0.4.0.
-      AppleFoundationModelsProvider.schemaPathMetadataKey: file.path,
-    });
   });
 
   test('rejects dotted field paths in favor of nested object fields', () {
@@ -463,10 +501,7 @@ void main() {
           streamValues: const [
             {'title': 'He'},
             {'title': 'Hello', 'count': 7},
-            {
-              'done': true,
-              'value': {'title': 'Hello'},
-            },
+            AppleFoundationModelsDone({'title': 'Hello'}),
           ],
         ),
       );
@@ -504,6 +539,34 @@ void main() {
     },
   );
 
+  test('should not end a stream at a snapshot with a done field', () async {
+    final provider = AppleFoundationModelsProvider(
+      backend: _FakeAppleBackend(
+        availabilityResult: _available,
+        streamValues: const [
+          {'done': true},
+          {'done': true, 'title': 'Ship'},
+          AppleFoundationModelsDone({'done': true, 'title': 'Ship'}),
+        ],
+      ),
+    );
+
+    final chunks = await provider
+        .stream(
+          GenerationRequest<Object?>(
+            prompt: 'Reply as JSON.',
+            schema: const ObjectSchema(
+              required: {'done': BooleanSchema(), 'title': StringSchema()},
+            ),
+            decode: (rawValue) => rawValue,
+          ),
+        )
+        .toList();
+
+    expect(chunks.map((chunk) => chunk.isDone), [false, false, true]);
+    expect(chunks.last.value, {'done': true, 'title': 'Ship'});
+  });
+
   test('partial snapshot decode failures do not abort streams', () async {
     final provider = AppleFoundationModelsProvider(
       backend: _FakeAppleBackend(
@@ -513,10 +576,7 @@ void main() {
         streamValues: const [
           {'body': 'missing title'},
           {'title': 'Hello'},
-          {
-            'done': true,
-            'value': {'title': 'Hello'},
-          },
+          AppleFoundationModelsDone({'title': 'Hello'}),
         ],
       ),
     );
@@ -556,7 +616,7 @@ void main() {
         streamValues: const [
           'hel',
           'lo',
-          {'done': true, 'value': 'hello'},
+          AppleFoundationModelsDone('hello'),
         ],
       ),
     );
@@ -625,8 +685,6 @@ void main() {
     final response = await backend.respond(
       const AppleFoundationModelsRequest(
         prompt: 'Reply with exactly: seisei-ok',
-        mode: AppleFoundationModelsMode.system,
-        schemaPath: '/tmp/schema.json',
       ),
     );
 
@@ -634,8 +692,6 @@ void main() {
     expect(calls.single, [
       'respond',
       '--no-stream',
-      '--schema',
-      '/tmp/schema.json',
       'Reply with exactly: seisei-ok',
     ]);
   });
@@ -656,7 +712,6 @@ void main() {
       await backend.respond(
         const AppleFoundationModelsRequest(
           prompt: 'Reply as JSON.',
-          mode: AppleFoundationModelsMode.system,
           schema: {'title': 'Titled'},
         ),
       );
@@ -665,6 +720,31 @@ void main() {
       expect(File(schemaPath!).existsSync(), isFalse);
     },
   );
+
+  test('should decode the JSON text the fm CLI prints', () async {
+    final provider = AppleFoundationModelsProvider(
+      backend: FmCliBackend(
+        processRunner: (_, arguments) async => ProcessResult(
+          2,
+          0,
+          arguments.first == 'available'
+              ? 'System model available'
+              : '{"title": "Hi"}\n',
+          '',
+        ),
+      ),
+    );
+
+    final response = await provider.generate(
+      GenerationRequest<String>(
+        prompt: 'Reply as JSON.',
+        schema: _titleSchema,
+        decode: (rawValue) => (rawValue! as Map)['title']! as String,
+      ),
+    );
+
+    expect(response.value, 'Hi');
+  });
 
   group('sessions', () {
     test('should send one session id with every request', () async {
@@ -705,6 +785,22 @@ void main() {
 
       expect(backend.closedSessions, [session.sessionId]);
       expect(() => session.generate(_textRequest('Hi')), throwsStateError);
+    });
+
+    test('should not reopen a session closed while a request starts', () async {
+      final backend = _FakeAppleBackend(availabilityResult: _available);
+      final session = AppleFoundationModelsProvider(
+        backend: backend,
+      ).openSession();
+
+      final response = expectLater(
+        session.generate(_textRequest('Hi')),
+        throwsStateError,
+      );
+      await session.close();
+
+      await response;
+      expect(backend.requests, isEmpty);
     });
 
     test('should fail on the fm CLI backend', () async {

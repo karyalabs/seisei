@@ -2,12 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
-import 'package:http_parser/http_parser.dart' as http_parser;
+import 'package:seisei/provider.dart';
 import 'package:seisei/seisei.dart';
+import 'package:seisei_http/seisei_http.dart';
+import 'package:seisei_openai/src/api_error.dart';
 import 'package:seisei_openai/src/json_schema.dart';
-import 'package:seisei_openai/src/partial_json.dart';
-import 'package:seisei_openai/src/retry.dart';
-import 'package:seisei_openai/src/sse.dart';
 
 /// Seisei provider for the OpenAI Responses API (`POST {baseUrl}/responses`).
 ///
@@ -24,7 +23,8 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
   ///
   /// [apiKey] is sent as a bearer token. [headersProvider] runs before every
   /// attempt and its headers win, so it can supply a short-lived token
-  /// instead. [capabilities] defaults to [defaultCapabilities].
+  /// instead. [capabilities] defaults to [defaultCapabilities]. Set
+  /// [usesChatGptPlan] when the token bills a person's ChatGPT plan.
   OpenAiResponsesProvider({
     required this.model,
     Uri? baseUrl,
@@ -34,7 +34,8 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
     this.id = 'openai_responses',
     this.store = false,
     this.strictSchemas = true,
-    this.retry,
+    this.usesChatGptPlan = false,
+    RetryPolicy? retry,
     Set<ModelCapability>? capabilities,
     http.Client? httpClient,
   }) : baseUrl = baseUrl ?? defaultBaseUrl,
@@ -43,8 +44,11 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
            ModelCapability.onDeviceInference,
          }),
        ),
-       _client = httpClient ?? http.Client(),
-       _ownsClient = httpClient == null;
+       _http = ModelHttpClient(
+         service: 'the OpenAI Responses API',
+         retry: retry,
+         httpClient: httpClient,
+       );
 
   /// The OpenAI API base URL.
   static final Uri defaultBaseUrl = Uri.parse('https://api.openai.com/v1');
@@ -57,15 +61,17 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
     ModelCapability.streaming,
     ModelCapability.toolCalling,
     ModelCapability.multiTurn,
+    ModelCapability.imageInput,
   });
 
   /// Error code OpenAI sends when the app has used up the share of the
   /// person's ChatGPT plan that they allowed it.
   ///
-  /// It arrives as a [RateLimitedException] whose `source` is an
-  /// [OpenAiApiError] with this code. Do not retry it: the person raises the
-  /// limit in ChatGPT's settings, under Usage.
-  static const planUsageLimitCode = 'subscription_sharing_usage_limit_exceeded';
+  /// It arrives as a [RateLimitedException] with
+  /// [RateLimitedException.isQuota] set, whose `source` is an
+  /// [OpenAiApiError] with this code. The person raises the limit in
+  /// ChatGPT's settings, under Usage.
+  static const String planUsageLimitCode = planUsageLimitErrorCode;
 
   /// Error code OpenAI sends when the person's ChatGPT plan cannot be used
   /// by apps right now, for example on a plan without app sharing.
@@ -105,15 +111,31 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
   /// Whether response schemas use strict mode.
   final bool strictSchemas;
 
+  /// Whether requests are billed to a person's ChatGPT plan, which takes
+  /// fewer options than an API key.
+  ///
+  /// When set, [GenerationOptions.temperature] and
+  /// [GenerationOptions.maxOutputTokens] are not sent, since OpenAI rejects
+  /// requests that have them, and system messages are sent with the
+  /// `developer` role. `ChatGptAccount.provider` sets this.
+  final bool usesChatGptPlan;
+
   /// Retries for rate limits and transient server errors, or `null` to fail
   /// on the first error. The plan usage limit is never retried.
-  final OpenAiRetryPolicy? retry;
+  RetryPolicy? get retry => _http.retry;
 
   /// Capabilities of the configured model.
   final Set<ModelCapability> capabilities;
 
-  final http.Client _client;
-  final bool _ownsClient;
+  final ModelHttpClient _http;
+
+  /// Output items of recent replies that called tools, keyed by the first
+  /// tool call id. Sending them back lets the model go on from its reasoning
+  /// and keeps the `phase` of its messages, which [GenerationMessage] does
+  /// not carry. OpenAI ignores reasoning that no longer fits the
+  /// conversation or the model.
+  final _replayed = <String, List<JsonMap>>{};
+  static const _replayLimit = 256;
 
   /// The URL requests are sent to.
   Uri get responsesUrl {
@@ -124,9 +146,7 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
   }
 
   /// Closes the HTTP client if this provider created it.
-  void close() {
-    if (_ownsClient) _client.close();
-  }
+  void close() => _http.close();
 
   /// Reports configuration readiness without contacting the server.
   @override
@@ -143,173 +163,74 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
   Future<GenerationResponse<T>> generate<T>(
     GenerationRequest<T> request,
   ) async {
-    GenerationChunk<T>? last;
-    await for (final chunk in _streamChecked(request, streaming: false)) {
-      last = chunk;
-    }
-    final done = last!;
-    final reply = done.rawValue! as OpenAiResponse;
-    final metadata = {statusMetadataKey: reply.status};
-    if (done.value == null && done.toolCalls.isNotEmpty) {
-      return GenerationResponse<T>.toolCalls(
-        toolCalls: done.toolCalls,
-        providerId: id,
-        finishReason: done.finishReason ?? FinishReason.toolCalls,
-        usage: done.usage,
-        rawValue: reply,
-        metadata: metadata,
-      );
-    }
-    return GenerationResponse<T>(
-      value: done.value as T,
-      toolCalls: done.toolCalls,
-      providerId: id,
-      finishReason: done.finishReason,
-      usage: done.usage,
-      rawValue: reply,
-      metadata: metadata,
-    );
-  }
-
-  @override
-  Stream<GenerationChunk<T>> stream<T>(GenerationRequest<T> request) =>
-      _streamChecked(request, streaming: true);
-
-  Stream<GenerationChunk<T>> _streamChecked<T>(
-    GenerationRequest<T> request, {
-    required bool streaming,
-  }) async* {
-    await _check(request, streaming: streaming);
+    await checkCanServe(request);
     final abort = GenerationAbort(
       timeout: request.timeout,
       cancellation: request.cancellation,
     );
     try {
-      yield* _stream(request, abort);
+      final reply = _ResponseBuilder(structured: request.schema != null);
+      await for (final event in _events(request, abort)) {
+        reply.add(event);
+        if (reply.isDone) break;
+      }
+      return _response(request, reply.build());
     } finally {
       abort.close();
     }
   }
 
-  Stream<GenerationChunk<T>> _stream<T>(
+  @override
+  Stream<GenerationChunk<T>> stream<T>(GenerationRequest<T> request) async* {
+    await checkCanServe(request, streaming: true);
+    final abort = GenerationAbort(
+      timeout: request.timeout,
+      cancellation: request.cancellation,
+    );
+    try {
+      final chunks = ReplyStream(request, providerId: id);
+      final reply = _ResponseBuilder(structured: request.schema != null);
+      await for (final event in _events(request, abort)) {
+        final delta = reply.add(event);
+        if (delta.isNotEmpty) yield chunks.add(delta, rawValue: event);
+        if (reply.isDone) break;
+      }
+      yield GenerationChunk<T>.done(_response(request, reply.build()));
+    } finally {
+      abort.close();
+    }
+  }
+
+  Stream<JsonMap> _events<T>(
     GenerationRequest<T> request,
     GenerationAbort abort,
-  ) async* {
-    final response = await _send(request, abort);
-    final schema = request.schema;
-    final content = StringBuffer();
-    final refusal = StringBuffer();
-    final calls = <String, _CallBuilder>{};
-    final parser = schema == null ? null : PartialJsonParser();
-    Object? previousSnapshot;
-    String? status;
-    String? incompleteReason;
-    var usage = const <String, Object?>{};
-
-    await for (final data in serverSentData(
-      response.stream,
-      onError: (error) => abort.isAborted
-          ? abort.exception
-          : SeiseiException(
-              SeiseiErrorCode.providerUnavailable,
-              'The connection to $responsesUrl was lost while streaming.',
-              source: error,
-            ),
-    )) {
-      if (data == '[DONE]') break;
-      final event = _decodeJson(data);
-      if (event is! Map) continue;
-      switch (event['type']) {
-        case 'response.output_text.delta':
-          final text = event['delta'];
-          if (text is! String || text.isEmpty) continue;
-          content.write(text);
-          var ops = const <ValueOp>[];
-          T? partialValue;
-          if (parser != null) {
-            final snapshot = parser.add(text);
-            if (snapshot != null) {
-              ops = diffJson(
-                previousSnapshot ?? _emptySnapshotFor(snapshot),
-                snapshot,
-              );
-              previousSnapshot = snapshot;
-              partialValue = _tryDecode(request, snapshot);
-            }
-          }
-          yield GenerationChunk<T>(
-            providerId: id,
-            delta: text,
-            partialValue: partialValue,
-            outputOps: ops,
-            rawValue: event,
-          );
-        case 'response.refusal.delta':
-          if (event['delta'] case final String text) refusal.write(text);
-        case 'response.output_item.added' || 'response.output_item.done':
-          final item = event['item'];
-          if (item is Map && item['type'] == 'function_call') {
-            final key = '${item['id'] ?? item['call_id']}';
-            calls.putIfAbsent(key, _CallBuilder.new).item(item);
-          }
-        case 'response.function_call_arguments.delta':
-          final key = '${event['item_id']}';
-          if (event['delta'] case final String delta) {
-            calls.putIfAbsent(key, _CallBuilder.new).arguments.write(delta);
-          }
-        case 'response.completed' || 'response.incomplete':
-          final body = event['response'];
-          if (body is Map) {
-            status = body['status'] as String? ?? 'completed';
-            if (body['usage'] case final Map<Object?, Object?> raw) {
-              usage = _stringKeyed(raw);
-            }
-            if (body['incomplete_details'] case final Map<Object?, Object?> d) {
-              incompleteReason = d['reason'] as String?;
-            }
-          } else {
-            status = 'completed';
-          }
-        case 'response.failed':
-          final body = event['response'];
-          final error = body is Map ? body['error'] : null;
-          throw _apiError(
-            error is Map ? _stringKeyed(error) : const {},
-            source: event,
-          );
-        case 'error':
-          throw _apiError(_stringKeyed(event), source: event);
-      }
-      if (status != null) break;
-    }
-
-    if (status == null) {
-      throw SeiseiException(
-        SeiseiErrorCode.providerUnavailable,
-        'The response stream from $responsesUrl ended before the response '
-        'completed.',
-      );
-    }
-    if (refusal.isNotEmpty) {
-      throw SeiseiException(
-        SeiseiErrorCode.refused,
-        'The model refused: $refusal',
-      );
-    }
-
-    final toolCalls = [for (final call in calls.values) call.build()];
-    final reply = OpenAiResponse(
-      status: status,
-      text: content.isEmpty ? null : content.toString(),
-      toolCalls: toolCalls,
-      incompleteReason: incompleteReason,
-      usage: usage,
+  ) {
+    return _http.postForEvents(
+      responsesUrl,
+      body: requestBody(request),
+      headers: () async => {
+        if (apiKey?.trim() case final key? when key.isNotEmpty)
+          'authorization': 'Bearer $key',
+        ...headers,
+        ...?await headersProvider?.call(),
+      },
+      abort: abort,
+      onFailure: (failure) => openAiException(
+        failure.error,
+        service: 'The OpenAI Responses API',
+        failure: failure,
+      ),
     );
-    final finishReason = switch (incompleteReason) {
+  }
+
+  GenerationResponse<T> _response<T>(
+    GenerationRequest<T> request,
+    OpenAiResponse reply,
+  ) {
+    final finishReason = switch (reply.incompleteReason) {
       'max_output_tokens' => FinishReason.length,
       'content_filter' => FinishReason.contentFilter,
-      null when reply.text == null && toolCalls.isNotEmpty =>
-        FinishReason.toolCalls,
+      null when reply.toolCalls.isNotEmpty => FinishReason.toolCalls,
       null => FinishReason.stop,
       _ => FinishReason.other,
     };
@@ -320,121 +241,35 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
         source: reply,
       );
     }
-    final onlyTools = reply.text == null && toolCalls.isNotEmpty;
-    yield GenerationChunk<T>(
+    final usage = reply.usage.isEmpty
+        ? null
+        : GenerationUsage(
+            inputTokens: (reply.usage['input_tokens'] as num?)?.toInt(),
+            outputTokens: (reply.usage['output_tokens'] as num?)?.toInt(),
+          );
+    final response = request.buildResponse(
+      text: reply.text,
+      toolCalls: reply.toolCalls,
       providerId: id,
-      value: onlyTools ? null : _decodeValue(request, reply, finishReason),
-      toolCalls: toolCalls,
       finishReason: finishReason,
-      usage: usage.isEmpty
-          ? null
-          : GenerationUsage(
-              inputTokens: (usage['input_tokens'] as num?)?.toInt(),
-              outputTokens: (usage['output_tokens'] as num?)?.toInt(),
-            ),
+      usage: usage,
       rawValue: reply,
-      isDone: true,
+      metadata: {statusMetadataKey: reply.status},
     );
-  }
-
-  Future<void> _check<T>(
-    GenerationRequest<T> request, {
-    required bool streaming,
-  }) async {
-    final available = await availability();
-    if (!available.isAvailable) {
-      throw SeiseiException(
-        SeiseiErrorCode.providerUnavailable,
-        available.reason ?? 'The OpenAI Responses provider is unavailable.',
-      );
-    }
-    final unsupported = {
-      ...request.requiredCapabilities,
-      if (streaming) ModelCapability.streaming,
-    }.difference(available.capabilities);
-    if (unsupported.isNotEmpty) {
-      throw UnsupportedCapabilityException(
-        providerId: id,
-        unsupportedCapabilities: unsupported,
-      );
-    }
-    if (request.privacyPolicy != PrivacyPolicy.cloudAllowed) {
-      throw PrivacyPolicyRejectedException(request.privacyPolicy, id);
-    }
-  }
-
-  Future<http.StreamedResponse> _send<T>(
-    GenerationRequest<T> request,
-    GenerationAbort abort,
-  ) async {
-    final body = jsonEncode(requestBody(request));
-    for (var attempt = 1; ; attempt++) {
-      SeiseiException failure;
-      var retryable = false;
-      Duration? retryAfter;
-      try {
-        abort.throwIfAborted();
-        final httpRequest =
-            http.AbortableRequest(
-                'POST',
-                responsesUrl,
-                abortTrigger: abort.trigger,
-              )
-              ..headers.addAll(await _headers())
-              ..body = body;
-        final response = await abort.guard(_client.send(httpRequest));
-        final status = response.statusCode;
-        if (status >= 200 && status < 300) return response;
-        final errorBody = await abort.guard(response.stream.bytesToString());
-        failure = _httpError(status, errorBody, response.headers);
-        final planLimit =
-            failure.source is OpenAiApiError &&
-            (failure.source! as OpenAiApiError).code == planUsageLimitCode;
-        retryable = !planLimit && _retryableStatuses.contains(status);
-        if (failure is RateLimitedException) retryAfter = failure.retryAfter;
-      } on SeiseiException {
-        if (abort.isAborted) throw abort.exception;
-        rethrow;
-      } on Object catch (error) {
-        if (abort.isAborted) throw abort.exception;
-        failure = SeiseiException(
-          SeiseiErrorCode.providerUnavailable,
-          'Could not reach the OpenAI Responses API at $responsesUrl.',
-          source: error,
-        );
-        retryable = true;
-      }
-      final delay = retryable
-          ? retry?.delayAfter(attempt, retryAfter: retryAfter)
-          : null;
-      if (delay == null) throw failure;
-      await abort.guard(Future<void>.delayed(delay));
-    }
-  }
-
-  static const _retryableStatuses = {408, 429, 500, 502, 503, 504};
-
-  Future<Map<String, String>> _headers() async {
-    var provided = const <String, String>{};
-    if (headersProvider case final provider?) {
-      try {
-        provided = await provider();
-      } on Object catch (error) {
-        throw SeiseiException(
-          SeiseiErrorCode.unauthorized,
-          'Could not get credentials for the OpenAI Responses API: $error',
-          source: error,
-        );
+    // Reasoning can only go back encrypted, as OpenAI may not have stored it.
+    final replay = [
+      for (final item in reply.output)
+        if (item['type'] != 'reasoning' || item['encrypted_content'] is String)
+          item,
+    ];
+    if (reply.toolCalls.isNotEmpty &&
+        replay.any((i) => i['type'] == 'reasoning' || i['phase'] != null)) {
+      _replayed[reply.toolCalls.first.id] = replay;
+      if (_replayed.length > _replayLimit) {
+        _replayed.remove(_replayed.keys.first);
       }
     }
-    return {
-      'content-type': 'application/json',
-      'accept': 'text/event-stream',
-      if (apiKey case final key? when key.isNotEmpty)
-        'authorization': 'Bearer $key',
-      ...headers,
-      ...provided,
-    };
+    return response;
   }
 
   /// The JSON body sent for [request].
@@ -447,8 +282,10 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
       'input': [for (final message in request.messages) ..._input(message)],
       'store': store,
       'stream': true,
-      'temperature': ?options.temperature,
-      'max_output_tokens': ?options.maxOutputTokens,
+      if (!usesChatGptPlan) ...{
+        'temperature': ?options.temperature,
+        'max_output_tokens': ?options.maxOutputTokens,
+      },
       if (schema != null)
         'text': {
           'format': {
@@ -481,11 +318,28 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
   List<Map<String, Object?>> _input(GenerationMessage message) {
     return switch (message.role) {
       GenerationRole.system => [
-        {'role': 'system', 'content': message.text},
+        {
+          'role': usesChatGptPlan ? 'developer' : 'system',
+          'content': message.text,
+        },
+      ],
+      GenerationRole.user when message.images.isNotEmpty => [
+        {
+          'role': 'user',
+          'content': [
+            for (final image in message.images)
+              {'type': 'input_image', 'image_url': image.dataUrl},
+            if (message.text case final String text when text.isNotEmpty)
+              {'type': 'input_text', 'text': text},
+          ],
+        },
       ],
       GenerationRole.user => [
         {'role': 'user', 'content': message.text},
       ],
+      GenerationRole.assistant
+          when _replayed.containsKey(message.toolCalls.firstOrNull?.id) =>
+        _replayed[message.toolCalls.first.id]!,
       GenerationRole.assistant => [
         if (message.text case final String text when text.isNotEmpty)
           {'role': 'assistant', 'content': text},
@@ -506,167 +360,6 @@ final class OpenAiResponsesProvider implements SeiseiProvider {
       ],
     };
   }
-
-  T _decodeValue<T>(
-    GenerationRequest<T> request,
-    OpenAiResponse reply,
-    FinishReason finishReason,
-  ) {
-    try {
-      final schema = request.schema;
-      if (schema == null) return request.decode(reply.text);
-      final Object? parsed;
-      try {
-        parsed = jsonDecode(reply.text ?? '');
-      } on FormatException catch (error) {
-        throw SeiseiException(
-          SeiseiErrorCode.decodeFailed,
-          'The ${schema.name ?? 'structured'} response is not valid JSON: '
-          '${error.message}',
-          source: reply.text,
-        );
-      }
-      OpenAiJsonSchemaEncoder(
-        strict: strictSchemas,
-      ).outputSchema(schema).checkOutput(parsed);
-      return request.decode(parsed);
-    } on SeiseiException catch (error) {
-      if (finishReason == FinishReason.length &&
-          error.code == SeiseiErrorCode.decodeFailed) {
-        throw SeiseiException(
-          SeiseiErrorCode.truncated,
-          'The reply hit the output token limit before it was complete: '
-          '${error.message}',
-          source: error,
-        );
-      }
-      rethrow;
-    } on Object catch (error) {
-      throw SeiseiException(
-        SeiseiErrorCode.decodeFailed,
-        'The response decoder failed: $error',
-        source: error,
-      );
-    }
-  }
-
-  T? _tryDecode<T>(GenerationRequest<T> request, Object? snapshot) {
-    try {
-      return request.decode(snapshot);
-    } on Object {
-      return null;
-    }
-  }
-
-  SeiseiException _apiError(Map<String, Object?> error, {Object? source}) {
-    final apiError = OpenAiApiError(
-      code: error['code'] as String?,
-      message: error['message'] as String? ?? 'Unknown error.',
-      raw: source,
-    );
-    return switch (apiError.code) {
-      planUsageLimitCode || 'rate_limit_exceeded' => RateLimitedException(
-        apiError.code == planUsageLimitCode
-            ? 'This app has used the share of your ChatGPT plan you allowed '
-                  'it. Raise the limit in ChatGPT settings, under Usage.'
-            : apiError.message,
-        source: apiError,
-      ),
-      'invalid_api_key' || 'token_expired' => SeiseiException(
-        SeiseiErrorCode.unauthorized,
-        apiError.message,
-        source: apiError,
-      ),
-      _ => SeiseiException(
-        SeiseiErrorCode.providerUnavailable,
-        'The OpenAI Responses API failed: ${apiError.message}',
-        source: apiError,
-      ),
-    };
-  }
-
-  SeiseiException _httpError(
-    int status,
-    String body,
-    Map<String, String> headers,
-  ) {
-    var error = <String, Object?>{};
-    try {
-      final decoded = jsonDecode(body);
-      if (decoded is Map && decoded['error'] is Map) {
-        error = _stringKeyed(decoded['error'] as Map<Object?, Object?>);
-      }
-    } on FormatException {
-      // Not JSON: the status alone describes the failure.
-    }
-    final apiError = OpenAiApiError(
-      code: error['code'] as String?,
-      message: error['message'] as String? ?? 'HTTP $status',
-      status: status,
-      raw: body,
-    );
-    final message =
-        'The OpenAI Responses API returned HTTP $status: ${apiError.message}';
-    if (apiError.code == planUsageLimitCode) {
-      return _apiError(error, source: body);
-    }
-    if (status == 429) {
-      return RateLimitedException(
-        message,
-        retryAfter: _retryAfter(headers['retry-after']),
-        source: apiError,
-      );
-    }
-    return SeiseiException(
-      switch (status) {
-        401 || 403 => SeiseiErrorCode.unauthorized,
-        408 || 504 => SeiseiErrorCode.timeout,
-        _ => SeiseiErrorCode.providerUnavailable,
-      },
-      message,
-      source: apiError,
-    );
-  }
-
-  Duration? _retryAfter(String? value) {
-    if (value == null) return null;
-    final seconds = int.tryParse(value.trim());
-    if (seconds != null) return Duration(seconds: seconds);
-    try {
-      final wait = http_parser.parseHttpDate(value).difference(DateTime.now());
-      return wait.isNegative ? Duration.zero : wait;
-    } on FormatException {
-      return null;
-    }
-  }
-}
-
-/// An error the OpenAI API reported, found as the `source` of the
-/// [SeiseiException] a request fails with.
-final class OpenAiApiError {
-  /// Creates an error.
-  const OpenAiApiError({
-    required this.message,
-    this.code,
-    this.status,
-    this.raw,
-  });
-
-  /// OpenAI's error code, such as
-  /// [OpenAiResponsesProvider.planUsageLimitCode].
-  final String? code;
-
-  /// OpenAI's message.
-  final String message;
-
-  /// The HTTP status, when the error came with one.
-  final int? status;
-
-  /// The body or event that carried the error.
-  final Object? raw;
-
-  @override
-  String toString() => 'OpenAiApiError(${code ?? status}: $message)';
 }
 
 /// A finished Responses API reply: the final chunk's `rawValue`.
@@ -676,6 +369,7 @@ final class OpenAiResponse {
     required this.status,
     this.text,
     this.toolCalls = const [],
+    this.output = const [],
     this.incompleteReason,
     this.usage = const {},
   });
@@ -689,11 +383,125 @@ final class OpenAiResponse {
   /// The functions the model called.
   final List<ToolCall> toolCalls;
 
+  /// The finished output items as sent, reasoning included, in order.
+  final List<JsonMap> output;
+
   /// Why the response is incomplete, such as `max_output_tokens`.
   final String? incompleteReason;
 
   /// Token usage as reported.
   final Map<String, Object?> usage;
+}
+
+/// Assembles a reply from the events of one response.
+final class _ResponseBuilder {
+  _ResponseBuilder({required this.structured});
+
+  /// Whether the reply is one JSON value. Commentary the model writes on the
+  /// way to it is then left out of the text, which it would break.
+  final bool structured;
+
+  final _commentary = <Object?>{};
+  final _text = StringBuffer();
+  final _refusal = StringBuffer();
+  final _calls = <String, _CallBuilder>{};
+  final _output = <JsonMap>[];
+  String? _status;
+  String? _incompleteReason;
+  JsonMap _usage = const {};
+
+  /// Whether the response has completed; later events add nothing.
+  bool get isDone => _status != null;
+
+  /// Applies [event] and returns the reply text it adds, if any.
+  String add(JsonMap event) {
+    switch (event['type']) {
+      case 'response.output_text.delta':
+        if (_commentary.contains(event['item_id'])) break;
+        final delta = event['delta'] as String? ?? '';
+        _text.write(delta);
+        return delta;
+      case 'response.refusal.delta':
+        _refusal.write(event['delta'] as String? ?? '');
+      case 'response.output_item.added' || 'response.output_item.done':
+        if (event['item'] case final JsonMap item) {
+          if (event['type'] == 'response.output_item.done') _output.add(item);
+          if (structured && item['phase'] == 'commentary') {
+            _commentary.add(item['id']);
+          }
+          if (item['type'] == 'function_call') {
+            _call(item['id'] ?? item['call_id']).update(item);
+          }
+        }
+      case 'response.function_call_arguments.delta':
+        _call(event['item_id']).arguments.write(event['delta'] ?? '');
+      case 'response.completed' || 'response.incomplete':
+        final response = event['response'];
+        if (response is! JsonMap) {
+          _status = 'completed';
+          break;
+        }
+        _status = response['status'] as String? ?? 'completed';
+        if (response['usage'] case final JsonMap usage) _usage = usage;
+        if (response['incomplete_details'] case final JsonMap details) {
+          _incompleteReason = details['reason'] as String?;
+        }
+      case 'response.failed':
+        throw _failure(switch (event['response']) {
+          {'error': final JsonMap error} => error,
+          _ => const {},
+        }, event);
+      case 'error':
+        // OpenAI documents the fields on the event itself, but also sends
+        // them nested as in an HTTP error.
+        throw _failure(switch (event['error']) {
+          final JsonMap error => error,
+          _ => {...event}..remove('type'),
+        }, event);
+    }
+    return '';
+  }
+
+  /// The finished reply. Fails when the stream ended early or the model
+  /// refused.
+  OpenAiResponse build() {
+    final status = _status;
+    if (status == null) {
+      throw const SeiseiException(
+        SeiseiErrorCode.network,
+        'The OpenAI Responses API ended the stream before the response '
+        'completed.',
+      );
+    }
+    if (_refusal.isNotEmpty) {
+      throw SeiseiException(
+        SeiseiErrorCode.refused,
+        'The model refused: $_refusal',
+      );
+    }
+    return OpenAiResponse(
+      status: status,
+      text: _text.isEmpty ? null : _text.toString(),
+      toolCalls: [
+        // The filter can stop a call halfway, so none of them is used.
+        if (_incompleteReason != 'content_filter')
+          for (final call in _calls.values)
+            call.build(
+              _incompleteReason == 'max_output_tokens'
+                  ? FinishReason.length
+                  : null,
+            ),
+      ],
+      output: _output,
+      incompleteReason: _incompleteReason,
+      usage: _usage,
+    );
+  }
+
+  _CallBuilder _call(Object? id) => _calls.putIfAbsent('$id', _CallBuilder.new);
+
+  static SeiseiException _failure(JsonMap error, JsonMap event) =>
+      openAiException(error, service: 'The OpenAI Responses API', raw: event);
 }
 
 final class _CallBuilder {
@@ -702,7 +510,7 @@ final class _CallBuilder {
   String? _finalArguments;
   final arguments = StringBuffer();
 
-  void item(Map<Object?, Object?> item) {
+  void update(JsonMap item) {
     _callId = item['call_id'] as String? ?? _callId;
     _name = item['name'] as String? ?? _name;
     if (item['arguments'] case final String value when value.isNotEmpty) {
@@ -710,51 +518,10 @@ final class _CallBuilder {
     }
   }
 
-  ToolCall build() {
-    final name = _name ?? '';
-    final source = (_finalArguments ?? arguments.toString()).trim();
-    final Object? decoded;
-    try {
-      decoded = source.isEmpty ? const <String, Object?>{} : jsonDecode(source);
-    } on FormatException catch (error) {
-      throw SeiseiException(
-        SeiseiErrorCode.decodeFailed,
-        'Arguments for tool "$name" are not valid JSON: ${error.message}',
-        source: source,
-      );
-    }
-    if (decoded is! Map) {
-      throw SeiseiException(
-        SeiseiErrorCode.decodeFailed,
-        'Arguments for tool "$name" are not a JSON object.',
-        source: source,
-      );
-    }
-    return ToolCall(
-      id: _callId ?? '',
-      name: name,
-      arguments: _stringKeyed(decoded),
-    );
-  }
+  ToolCall build(FinishReason? finishReason) => parseToolCall(
+    id: _callId ?? '',
+    name: _name ?? '',
+    arguments: _finalArguments ?? '$arguments',
+    finishReason: finishReason,
+  );
 }
-
-Object? _decodeJson(String source) {
-  try {
-    return jsonDecode(source);
-  } on FormatException catch (error) {
-    throw SeiseiException(
-      SeiseiErrorCode.decodeFailed,
-      'The OpenAI Responses API sent invalid JSON: ${error.message}',
-      source: source,
-    );
-  }
-}
-
-Object? _emptySnapshotFor(Object? snapshot) => switch (snapshot) {
-  Map<Object?, Object?> _ => const <Object?, Object?>{},
-  List<Object?> _ => const <Object?>[],
-  _ => null,
-};
-
-Map<String, Object?> _stringKeyed(Map<Object?, Object?> value) =>
-    value.map((key, mapValue) => MapEntry('$key', mapValue));
